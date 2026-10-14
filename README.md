@@ -118,6 +118,13 @@ What to keep in mind:
 - **Logins persist.** A site you log into in `claude-dev` stays logged in there. Don't sign it into accounts you wouldn't hand to an agent.
 - **Local ports.** While `claude-dev` runs, it listens on local ports (WebDriver BiDi and the devtools server, 127.0.0.1 only) that other programs running as you can connect to. A live view adds one more: 127.0.0.1 only, its URL carries a random token, and other websites can't read it or press its buttons. Treat its link like the screen it shows.
 
+**What leaves your machine.** The plugin has no telemetry and no server of its own. Its server talks to Firefox and to the live view over 127.0.0.1 only. Beyond that:
+
+- **Claude sees what the tools return.** Page text, screenshots, console and network output, extension data and the rest go to Claude as tool results, like any other tool output in Claude Code (masked as described above).
+- **Firefox goes where you or Claude send it.** Pages Claude browses load from their sites, as they would for you. When a page's request is mocked or intercepted, or the debugger needs a page script's source, the server fetches that same URL from inside Firefox. Add-on auto-updates are off in `claude-dev`.
+- **addons.mozilla.org, only when you ask to sign an extension.** `ext_dev_sign` runs `web-ext sign`, which uploads that extension to AMO with the API keys you set as `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET`. Claude asks before every submission. Nothing else reads a credential from your environment.
+- **Everything else stays local:** profiles, the session token, config and profile snapshots under `%LOCALAPPDATA%\firefox-use\`; the audit log, workspace snapshots and artifacts under `.firefox-use\` in your project.
+
 ## Development
 
 This section is for working on the plugin itself.
