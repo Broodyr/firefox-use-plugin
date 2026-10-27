@@ -124,8 +124,10 @@ console.log('hello ran r${rev}');
 GM_setValue('n', GM_getValue('n', 0) + 1);
 document.addEventListener('DOMContentLoaded', () => document.documentElement.setAttribute('data-fast', String(GM_getValue('n'))));
 console.log('fasty ran', typeof GM_info, GM_info.scriptHandler);
-setTimeout(() => console.log('fasty late 1 n=' + GM_getValue('n')), 400);
-setTimeout(() => console.log('fasty late 2 n=' + GM_getValue('n')), 900);
+document.addEventListener('cf-late', () => {
+  setTimeout(() => console.log('fasty late 1 n=' + GM_getValue('n')), 500);
+  setTimeout(() => console.log('fasty late 2 n=' + GM_getValue('n')), 1000);
+});
 `);
     let r = await c.call('us_install', { path: 'scripts/fast.user.js', mode: 'fast' });
     assert.ok(!r.isError, r.text);
@@ -139,7 +141,10 @@ setTimeout(() => console.log('fasty late 2 n=' + GM_getValue('n')), 900);
     assert.match(r.text, /n = 2/);
     r = await c.call('us_logs', { script: 'fasty', settle_ms: 0 });
     assert.match(r.text, /\[userscript:fasty \(fast\)[^\]]*\] fasty ran object firefox-use fast mode \(claude-fast\/fasty\.user\.js:10:/, 'line numbers are the file\'s');
-    assert.doesNotMatch(r.text, /fasty late 2 n=2/, 'settle_ms 0 reads at once');
+    // the late entries start when the test says so: timers from the page load raced the steps above (a slow runner missed a 900 ms window)
+    await pageEval('document.dispatchEvent(new Event("cf-late")), 1');
+    r = await c.call('us_logs', { script: 'fasty', settle_ms: 0 });
+    assert.doesNotMatch(r.text, /fasty late 2/, 'settle_ms 0 reads at once');
     // the default settle waits for entries that are still coming
     r = await c.call('us_logs', { script: 'fasty' });
     assert.match(r.text, /fasty late 2 n=2/);
