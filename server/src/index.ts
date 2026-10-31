@@ -33,7 +33,7 @@ import { profileSyncTools } from './tools/profilesync.js';
 import { DEBUGGER_TOOLS, debuggerTools, pauseSummary } from './tools/debugger.js';
 import { mockTools } from './tools/mock.js';
 import { timingTools } from './tools/timing.js';
-import { extDevTools } from './tools/extdev.js';
+import { devExtensions, extDevTools } from './tools/extdev.js';
 import { regressTools } from './tools/regress.js';
 import { bisectTools } from './tools/bisect.js';
 import { pinsAtLaunch, pinsTools } from './tools/pins.js';
@@ -52,7 +52,7 @@ import { covers, normalizeArea, scopeRequired } from './browser/scope.js';
 import type { Browser as BrowserT } from './browser/session.js';
 import { currentClient, runAsClient } from './browser/client.js';
 import { Peer } from './transports/peer.js';
-import { armSessionResume, clearLogin, firefoxAlive, isAlive, loginCarry, ownerPid, profileKey, profileLocked, readLogin, readRunState } from './browser/launcher.js';
+import { armSessionResume, clearLogin, firefoxAlive, firefoxLogPath, isAlive, loginCarry, ownerPid, profileKey, profileLocked, readLogin, readRunState } from './browser/launcher.js';
 import { PERSONAL, PersonalBrowser } from './browser/personal.js';
 import { live } from './live/liveview.js';
 
@@ -85,8 +85,10 @@ async function getBrowser(): Promise<Browser> {
       armSessionResume(login.profileDir);
       clearLogin(login.key);
     }
+    const previous = browser;
     opening = (opts.profile === PERSONAL ? PersonalBrowser.openPersonal(opts) : Browser.open(opts)).then(async (b) => {
       browser = b;
+      if (b.lostFirefox) afterLostFirefox(b, previous);
       if (login) {
         if (loginCarry.approvals) { b.adoptApprovals(loginCarry.approvals as ReturnType<Browser['approvals']>); loginCarry.approvals = undefined; }
         // the restored session has the login tab; reopen Claude's other tabs
@@ -125,6 +127,15 @@ async function getBrowser(): Promise<Browser> {
     }).finally(() => { opening = null; });
   }
   return opening;
+}
+
+/** The Firefox this session owned exited on its own (a crash, the user closing it) and a tool call just started a new one: keep the approvals, and say what is gone. */
+function afterLostFirefox(b: Browser, previous: Browser | null) {
+  const lost = b.lostFirefox!;
+  // (previous: this backend's Browser, with what only lives in memory; after a backend reload there is none)
+  b.adoptApprovals(previous ? previous.approvals() : { scope: lost.scope ?? null, clients: lost.clients, sessionAreas: new Map(), checkpoints: [] });
+  const addons = previous ? devExtensions(previous) : [];
+  b.attachNotes.unshift(`Firefox exited since the last call, without ff_quit (a crash, or its window was closed; its log: ${firefoxLogPath(lost.key)}.previous), and this call started a new one. Gone with it: open pages and their state, tab handles (old ones now fail with TAB_NOT_FOUND), breakpoints, and temporary add-ons (${addons.length ? `${addons.join(', ')}: ` : ''}ext_dev_load loads them again). Approvals carried over${lost.scope ? `: scope "${lost.scope.description}"` : ''}.`);
 }
 
 // ------------------------------------------------------------ MCP
@@ -315,6 +326,8 @@ async function runTool(name: string, rawArgs: Record<string, unknown>): Promise<
     const lines = [`error: ${err.code}`, err.message];
     if (err.hint) lines.push(`hint: ${renameRefs(err.hint)}`);
     for (const [k, v] of Object.entries(context)) lines.push(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+    // (a failing call can be the first to see them: an unplanned relaunch, a closed tab)
+    if (b?.attachNotes.length && name !== 'batch') lines.push(...b.attachNotes.splice(0).map((n) => `note: ${n}`));
     lines.push(`auditId: ${auditId}`);
     return { isError: true, content: [{ type: 'text' as const, text: truncate(maskText(lines.join('\n') + await dialogsSince(promptsBefore)), 4000) }] };
   }

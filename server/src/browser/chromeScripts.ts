@@ -199,6 +199,37 @@ export const AGENT_CONTEXTS = `() => {
   return out;
 }`;
 
+/**
+ * Every tab's context id (live), and, with adopt: this window's loose tabs that belong in a Claude group. Those are
+ * pages of an add-on (the group of whichever session shows that add-on, else the caller's) and the new tab Firefox
+ * opens when the window's last tab closes. Other loose tabs here are left alone: they may be the user's.
+ */
+export const SYNC_TABS = `({ adopt, key = '', label, color }) => {
+  ${TABS}
+  const gb = window.gBrowser;
+  const uri = (t) => t.linkedBrowser.currentURI;
+  const adopted = [];
+  if (adopt && window.__claudeAgent) {
+    for (const t of [...gb.tabs]) {
+      if (t.group || t.pinned) continue;
+      const ext = uri(t).schemeIs('moz-extension');
+      if (!ext && !(gb.tabs.length === 1 && /^about:(blank|newtab|home)$/.test(uri(t).spec))) continue;
+      const same = ext && Object.keys(groupIds()).find((k) => group(k)?.tabs.some((x) => uri(x).schemeIs('moz-extension') && uri(x).host === uri(t).host));
+      const owner = same === undefined || same === false ? key : same;
+      const g = group(owner);
+      if (g) g.addTabs([t]);
+      else {
+        groupIds()[owner] = gb.addTabGroup([t], { label, color, insertBefore: t }).id;
+        if (owner === '') window.__claudeAgentGroup = groupIds()[owner];
+      }
+      adopted.push({ id: idOf(t), bid: t.linkedBrowser.browserId, key: owner, url: uri(t).spec });
+    }
+  }
+  const live = [];
+  for (const win of Services.wm.getEnumerator("navigator:browser")) for (const t of win.gBrowser.tabs) { const id = idOf(t); if (id) live.push(id); }
+  return { live, adopted };
+}`;
+
 export const LIST_TABS = `({ includeUser, key = '' }) => {
   ${TABS}
   const g = group(key);

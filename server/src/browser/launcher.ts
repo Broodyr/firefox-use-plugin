@@ -259,6 +259,8 @@ export function firefoxEnv(systemAccess: boolean): NodeJS.ProcessEnv {
   return env;
 }
 
+export const firefoxLogPath = (key: string) => path.join(ensureDir(loadConfig().runDir), `${key}.firefox.log`);
+
 export async function launchFirefox(opts: Options, key: string): Promise<RunState> {
   const cfg = loadConfig();
   const { dir, throwaway } = prepareProfile(opts);
@@ -271,7 +273,7 @@ export async function launchFirefox(opts: Options, key: string): Promise<RunStat
     '--remote-debugging-port', String(bidiPort), '--remote-allow-system-access',
     '--start-debugger-server', String(rdpPort)];
   if (opts.headless) args.push('--headless');
-  const logFile = path.join(ensureDir(cfg.runDir), `${key}.firefox.log`);
+  const logFile = firefoxLogPath(key);
   const out = fs.openSync(logFile, 'w');
   const child = spawn(cfg.firefoxPath, args, { detached: true, stdio: ['ignore', out, out], windowsHide: false, env: firefoxEnv(true) });
   child.unref();

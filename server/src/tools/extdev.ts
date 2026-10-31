@@ -17,7 +17,7 @@ import { clock } from './console.js';
 import { messagingLog } from '../browser/msglog.js';
 import { tool } from './registry.js';
 
-interface Reload { at: number; trigger: string; ok: boolean; ms: number; errors: string[]; note?: string }
+interface Reload { at: number; trigger: string; ok: boolean; ms: number; errors: string[]; logged: string[]; note?: string }
 interface DevExt { id: string; name: string; dir: string; watcher: fs.FSWatcher | null; reloads: Reload[]; timer: NodeJS.Timeout | null; changed: Set<string>; busy: Promise<unknown> | null }
 
 function devExts(b: Browser): Map<string, DevExt> {
@@ -31,24 +31,31 @@ function devExts(b: Browser): Map<string, DevExt> {
   return m;
 }
 
+/** Names of the add-ons this Browser had loaded with ext_dev_load (it may be dead: only memory is read). */
+export const devExtensions = (b: Browser): string[] => [...((b.adapters.get('extDev') as Map<string, DevExt> | undefined)?.values() ?? [])].map((d) => `${d.name} from ${d.dir}`);
+
 interface Validation { thrown: string | null; errors: string[]; warnings: string[]; id: string | null; name: string | null; version: string | null; mv: number | null }
 
 /** Errors the extension's own realms logged since `from` (background, pages, content scripts, workers), in the
  *  order they happened: entries from different processes reach the hub in any order (Firefox 158: a content
- *  script's "Receiving end does not exist" before the background error that caused it). */
-async function errorsSince(b: Browser, id: string, from: number): Promise<string[]> {
+ *  script's "Receiving end does not exist" before the background error that caused it). Uncaught exceptions are
+ *  `errors`; console.error, promise rejections and CSP reports (a library's blocked eval) are `logged`: the code
+ *  they came from can carry on, so they don't make a load a failure. */
+async function errorsSince(b: Browser, id: string, from: number): Promise<{ errors: string[]; logged: string[] }> {
   const d = await b.dt();
   const own = (e: LogEntry) => (e.realm.startsWith('extension:') ? 0 : 1);
-  return d.log.filter((e) => e.seq > from && e.addonId === id && (e.level === 'error' || e.kind !== 'console'))
-    .sort((x, y) => x.ts - y.ts || own(x) - own(y))
-    .slice(-10).map((e) => `${e.text.slice(0, 300)}${e.url ? ` (${e.url.replace(/^moz-extension:\/\/[^/]+/, '')}${e.line ? `:${e.line}` : ''})` : ''}`);
+  const entries = d.log.filter((e) => e.seq > from && e.addonId === id && (e.level === 'error' || e.kind !== 'console'))
+    .sort((x, y) => x.ts - y.ts || own(x) - own(y));
+  const line = (e: LogEntry) => `${e.text.slice(0, 300)}${e.url ? ` (${e.url.replace(/^moz-extension:\/\/[^/]+/, '')}${e.line ? `:${e.line}` : ''})` : ''}`;
+  const uncaught = (e: LogEntry) => e.kind === 'error' && !/^Content-Security-Policy:/.test(e.text);
+  return { errors: entries.filter(uncaught).slice(-10).map(line), logged: entries.filter((e) => !uncaught(e)).slice(-10).map(line) };
 }
 
 async function reloadDev(b: Browser, dev: DevExt, trigger: string): Promise<Reload> {
   const d = await b.dt();
   const from = d.cursor;
   const t0 = Date.now();
-  const r: Reload = { at: t0, trigger, ok: true, ms: 0, errors: [] };
+  const r: Reload = { at: t0, trigger, ok: true, ms: 0, errors: [], logged: [] };
   const v = await b.callChrome<Validation>(XS.MANIFEST_VALIDATE, { path: dev.dir }).catch((e) => ({ thrown: String(e.message), errors: [], warnings: [] } as unknown as Validation));
   if (v.thrown || v.errors.length) {
     // Firefox would refuse the new manifest: keep the running version
@@ -58,7 +65,9 @@ async function reloadDev(b: Browser, dev: DevExt, trigger: string): Promise<Relo
   } else {
     try { await b.callChrome(XS.ADDON_RELOAD, { id: dev.id }); } catch (e: any) { r.ok = false; r.errors.push(`reload failed: ${e.message}`); }
     await sleep(800); // background startup errors
-    r.errors.push(...await errorsSince(b, dev.id, from));
+    const seen = await errorsSince(b, dev.id, from);
+    r.errors.push(...seen.errors);
+    r.logged = seen.logged;
     if (r.errors.length) r.ok = false;
   }
   r.ms = Date.now() - t0;
@@ -84,7 +93,7 @@ function watch(b: Browser, dev: DevExt) {
   });
 }
 
-const reloadLine = (r: Reload) => `${clock(r.at)} ${r.ok ? 'reloaded' : 'FAILED'} (${r.trigger}) in ${r.ms} ms${r.note ? ` — ${r.note}` : ''}${r.errors.length ? `\n    ${r.errors.join('\n    ')}` : ''}`;
+const reloadLine = (r: Reload) => `${clock(r.at)} ${r.ok ? 'reloaded' : 'FAILED'} (${r.trigger}) in ${r.ms} ms${r.note ? ` — ${r.note}` : ''}${r.errors.length ? `\n    ${r.errors.join('\n    ')}` : ''}${r.logged.length ? `\n    logged, not a load failure: ${r.logged.join('\n    logged, not a load failure: ')}` : ''}`;
 
 let npmGlobalRoot: string | null | undefined;
 /**
@@ -145,13 +154,15 @@ export const extDevTools = [
       await d.updateExtensions();
       const id = r.extension as string;
       await sleep(800);
-      const errors = await errorsSince(b, id, from);
-      const dev: DevExt = { id, name: v.name ?? id, dir: abs, watcher: null, reloads: [{ at: t0, trigger: 'first load', ok: !errors.length, ms: Date.now() - t0, errors }], timer: null, changed: new Set(), busy: null };
+      const { errors, logged } = await errorsSince(b, id, from);
+      const dev: DevExt = { id, name: v.name ?? id, dir: abs, watcher: null, reloads: [{ at: t0, trigger: 'first load', ok: !errors.length, ms: Date.now() - t0, errors, logged }], timer: null, changed: new Set(), busy: null };
       devs.set(id, dev);
       if (a.watch) watch(b, dev);
       const lines = [`loaded ${dev.name} ${v.version ?? ''} (${id}, MV${v.mv}) from ${a.path} as a temporary add-on${a.watch ? '; reloads when its files change' : ''}`];
       if (v.warnings.length) lines.push(`manifest warnings: ${v.warnings.join('; ')}`);
-      lines.push(errors.length ? `startup errors:\n    ${errors.join('\n    ')}` : 'no startup errors');
+      if (errors.length) lines.push(`startup errors:\n    ${errors.join('\n    ')}`);
+      if (logged.length) lines.push(`logged at startup, not load failures (the add-on is running):\n    ${logged.join('\n    ')}`);
+      if (!errors.length && !logged.length) lines.push('no startup errors');
       return { text: lines.join('\n'), changes: [{ kind: 'addon_install_temporary', path: id, after: abs }] };
     },
   }),

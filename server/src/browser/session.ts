@@ -7,7 +7,7 @@ import { clearOrphanBidiSession } from '../transports/rdp.js';
 import * as CS from './chromeScripts.js';
 import * as XS from './extScripts.js';
 import {
-  clearRunState, firefoxAlive, killFirefox, isAlive, killTree, launchFirefox, ownerPid, profileKey, readRunState, removeThrowaway,
+  clearRunState, firefoxAlive, firefoxLogPath, killFirefox, isAlive, killTree, launchFirefox, ownerPid, profileKey, readRunState, removeThrowaway,
   sleep, waitExit, writeRunState, type RunState,
 } from './launcher.js';
 import { RefStore } from './refs.js';
@@ -43,6 +43,12 @@ export class Browser {
   launchNotes: string[] = [];
   /** said once, in the next tool result, after attaching to a running Firefox (re-applied breakpoints) */
   attachNotes: string[] = [];
+  /** the run state of a Firefox this session owned that exited without ff_quit / idle quit: this one replaced it */
+  lostFirefox: RunState | null = null;
+  /** handles of tabs that closed without a tool asking (their page, or an add-on reload) */
+  private closedTabs = new Set<number>();
+  /** the last failed navigate per context, for ff_handoff */
+  readonly navFailed = new Map<string, { url: string; message: string }>();
   versions: any = null;
   dead = false;
   /** personal mode: the user's own profile over BiDi only (PersonalBrowser) */
@@ -120,12 +126,17 @@ export class Browser {
   protected constructor(public bidi: Bidi, public state: RunState, public opts: Options) {}
 
   // ------------------------------------------------------------ attach / launch
-  static async open(opts: Options): Promise<Browser> {
+  static async open(opts: Options, lost: RunState | null = null): Promise<Browser> {
     const key = profileKey(opts);
     let state = readRunState(key);
     let launched = false;
     let coldNote: string | null = null;
-    if (state && !firefoxAlive(state)) { clearRunState(key); state = null; }
+    if (state && !firefoxAlive(state)) {
+      // ff_quit and idle quit clear the run state first, so this Firefox exited on its own
+      if (state.ownerPid === ownerPid()) lost = state;
+      clearRunState(key);
+      state = null;
+    }
     if (state && state.ownerPid !== ownerPid() && isAlive(state.ownerPid)) {
       // index.ts routes calls through the owner's proxy instead; reaching here means that failed
       fail('PROFILE_BUSY', `${opts.profile} is being driven by another Claude session (owner pid ${state.ownerPid}) and its proxy could not be reached`,
@@ -136,12 +147,17 @@ export class Browser {
       const named = opts.profileMode === 'named' ? loadConfig().profiles[opts.profile] : undefined;
       const cold = named && fs.existsSync(named) ? maybeDailyCold(key, named) : null;
       if (cold) coldNote = cold;
+      // the next launch overwrites the log: keep the one that may say why it exited
+      if (lost) { try { fs.renameSync(firefoxLogPath(key), `${firefoxLogPath(key)}.previous`); } catch { /* none */ } }
       state = await launchFirefox(opts, key);
+      // a handle of the lost Firefox must fail, not silently name a different tab
+      if (lost?.nextTab) state.nextTab = lost.nextTab;
       launched = true;
     }
     try {
       const b = await Browser.connect(state, opts, launched);
       if (coldNote) b.launchNotes.unshift(coldNote);
+      b.lostFirefox = lost;
       return b;
     } catch (e) {
       // never leave a Firefox we just started running without an owner
@@ -152,7 +168,7 @@ export class Browser {
         // a Firefox that is really still running shows up as PROFILE_IN_USE on relaunch)
         await sleep(500);
         clearRunState(key);
-        return Browser.open(opts);
+        return Browser.open(opts, state.ownerPid === ownerPid() ? state : lost);
       }
       throw e;
     }
@@ -191,6 +207,10 @@ export class Browser {
       events: ['log.entryAdded', 'browsingContext.contextDestroyed', 'browsingContext.navigationStarted',
         'browsingContext.contextCreated', 'browsingContext.userPromptOpened', 'browsingContext.userPromptClosed', 'network.beforeRequestSent', 'network.responseCompleted', 'network.fetchError', 'network.authRequired'],
     });
+    // Closing a window's last tab quits Firefox when that is its only window, and pages can do that: an add-on's pages
+    // close when it unloads (every hot reload), and a page can close itself. Firefox opens a new tab instead with this
+    // (default branch: not persisted, user value wins); syncTabs adopts that tab.
+    await b.callChrome(`() => Services.prefs.getDefaultBranch("").setBoolPref("browser.tabs.closeWindowWithLastTab", false)`, null, (await b.chromeWindows())[0]).catch(() => {});
     await b.ensureAgentWindow();
     await b.dialogs.syncAuth().catch(() => {});
     await b.callChrome(CS.START_A11Y);
@@ -497,7 +517,42 @@ export class Browser {
     return n;
   }
 
+  /**
+   * Bring the handles in line with the window. BiDi reports no contextDestroyed for a tab closed by an add-on or its
+   * reload (measured on 159), so handles of closed tabs are dropped here; and tabs an add-on opened (tabs.create: no
+   * opener, outside every group) or Firefox opened in place of the window's last tab join a Claude group. Not during
+   * a handoff: the user may be opening tabs of their own, so those wait until ff_handback.
+   */
+  async syncTabs(): Promise<void> {
+    if (!this.chromeCtx || this.dead) return;
+    const r = await this.callChrome<{ live: string[]; adopted: { id: string; bid: number; key: string; url: string }[] }>(CS.SYNC_TABS, { adopt: this.handoffs.size === 0, key: currentClient(), label: this.groupLabel, color: this.groupColor }).catch(() => null);
+    if (!r) return;
+    const live = new Set(r.live);
+    const closed: number[] = [];
+    for (const [k, v] of Object.entries(this.state.tabs ?? {})) {
+      if (live.has(v)) continue;
+      delete this.state.tabs![k];
+      delete this.state.tabBids?.[k];
+      closed.push(Number(k));
+      this.closedTabs.add(Number(k));
+    }
+    if (closed.length) this.attachNotes.push(`${closed.map((n) => `tab ${n}`).join(', ')} closed without a tool asking: by the page, or by an add-on reload (Firefox closes an add-on's open pages when it unloads). navigate reopens a page`);
+    for (const t of r.adopted) {
+      await runAsClient(t.key, async () => {
+        const tab = this.handleFor(t.id, t.bid);
+        for (const f of this.tabHooks) await f(t.id, t.key).catch(() => {});
+        // the page moved (its add-on opened the new tab and closed the old one): later calls follow it
+        const cur = this.cur;
+        const moved = cur == null || !this.state.tabs?.[String(cur)];
+        if (moved) this.cur = tab;
+        this.attachNotes.push(`tab ${tab} (${t.url}) was opened in Claude's window by an add-on or in place of its last tab; it is now an agent tab${moved ? ' and the current one' : ''}`);
+      });
+    }
+    if (closed.length || r.adopted.length) this.save();
+  }
+
   async listTabs(includeUser = false): Promise<TabInfo[]> {
+    await this.syncTabs();
     const raw = await this.callChrome<any[]>(CS.LIST_TABS, { includeUser, key: currentClient() });
     const out = raw.map((t) => ({ tab: this.handleFor(t.id, t.bid), id: t.id, agent: t.agent, url: t.url, title: t.title, selected: t.selected, current: false, bc: t.bc as number }));
     for (const t of out) if (t.bc !== undefined) this.bcTab.set(t.bc, t.tab);
@@ -507,6 +562,7 @@ export class Browser {
 
   /** Resolve a tab handle (default: current agent tab) to a BiDi context id. */
   async context(tab?: number): Promise<string> {
+    if (!this.personal) await this.syncTabs();
     if (tab === undefined || tab === null) {
       let cur = this.cur;
       if (cur == null || !this.state.tabs?.[String(cur)]) {
@@ -518,7 +574,7 @@ export class Browser {
       return this.state.tabs![String(cur)];
     }
     const id = this.state.tabs?.[String(tab)];
-    if (!id) fail('TAB_NOT_FOUND', `no tab ${tab}`, 'Use tabs_list to see tab handles.');
+    if (!id) fail('TAB_NOT_FOUND', this.closedTabs.has(tab) ? `tab ${tab} was closed by its page or an add-on reload` : `no tab ${tab}`, 'Use tabs_list to see tab handles.');
     return id!;
   }
 

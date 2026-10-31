@@ -173,7 +173,18 @@ export const pageTools = [
         await b.bidi.send('browsingContext.reload', { context, wait: bidiWait }, a.timeout_ms);
       } else {
         checkUrl(a.url);
-        await b.bidi.send('browsingContext.navigate', { context, url: a.url, wait: bidiWait }, a.timeout_ms);
+        try {
+          await b.bidi.send('browsingContext.navigate', { context, url: a.url, wait: bidiWait }, a.timeout_ms);
+          b.navFailed.delete(context);
+        } catch (e: any) {
+          b.navFailed.set(context, { url: a.url, message: String(e?.message ?? e) });
+          // (Firefox's own answer is a bare NS_ERROR_NOT_AVAILABLE)
+          const host = !b.personal && /^moz-extension:\/\/([^/]+)/i.exec(a.url)?.[1];
+          if (host && !(await b.callChrome<boolean>('({ host }) => !!WebExtensionPolicy.getByHostname(host)', { host }).catch(() => true))) {
+            fail('EXT_NOT_LOADED', `no loaded add-on serves ${a.url}`, 'Temporary add-ons end when Firefox stops: load it again with ext_dev_load, then navigate (a throwaway profile gives it a new host: browser.runtime.getURL in its background says which).');
+          }
+          throw e;
+        }
       }
       let idleNote = '';
       if (a.wait === 'networkidle' && !(await b.waitNetworkIdle(context, 500, Math.max(1000, a.timeout_ms - (Date.now() - t0))))) idleNote = ' (network did not go idle before the timeout)';

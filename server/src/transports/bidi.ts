@@ -5,7 +5,7 @@ export interface BidiEvent { method: string; params: any }
 
 export class BidiError extends ToolError {
   constructor(public bidiError: string, message: string, public method: string) {
-    super(`BIDI_${bidiError.toUpperCase().replace(/\s+/g, '_')}`, `${method}: ${message}`);
+    super(`BIDI_${bidiError.toUpperCase().replace(/\s+/g, '_')}`, `${method}: ${message}`, bidiError === 'no such frame' ? 'That tab or frame just closed. tabs_list shows what is open.' : undefined);
   }
 }
 

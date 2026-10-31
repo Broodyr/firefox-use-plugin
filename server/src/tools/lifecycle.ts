@@ -184,7 +184,9 @@ export const lifecycleTools = [
       const login = readLogin(profileKey(ctx.opts));
       return [
         ...(login ? [`LOGIN HANDOFF since ${login.since}: the profile is open as an ordinary Firefox on ${login.url} (${profileLocked(login.profileDir) ? 'window still open' : 'window closed: ff_handback resumes'})`] : []),
-        'Firefox: not connected (any browser tool, or ff_launch, starts it)',
+        st && st.ownerPid === ownerPid() && !firefoxAlive(st)
+          ? 'Firefox: EXITED on its own since the last call, without ff_quit (a crash, or its window was closed). Any browser tool, or ff_launch, starts a new one, without the open pages and temporary add-ons (approvals carry over)'
+          : 'Firefox: not connected (any browser tool, or ff_launch, starts it)',
         ...sessionLines(null),
         `firefox binary: ${cfg.firefoxPath}`,
         ...autoConfigLine(),
@@ -316,7 +318,11 @@ export const lifecycleTools = [
       }
       await b.showWindow(context);
       b.handoff = { reason: a.reason, tab: b.cur ?? 0, since: Date.now() };
-      return `The agent window is now shown on tab ${b.cur}. Ask the user to: ${a.reason}\nCall ff_handback once they say they are done (input tools are paused until then).`;
+      const url = (await b.listTabs().catch(() => [])).find((t) => t.id === context)?.url;
+      const failed = b.navFailed.get(context);
+      const warn = /^about:(blank|newtab|home)$/.test(url ?? '') ? `\nWARNING: this tab is blank (${url}), so the user has nothing to act on: check the tab before asking them.`
+        : failed ? `\nWARNING: the last navigate on this tab failed (${failed.url}: ${failed.message}), so it is not on that page: check the tab before asking the user.` : '';
+      return `The agent window is now shown on tab ${b.cur}${url ? ` (${url})` : ''}. Ask the user to: ${a.reason}\nCall ff_handback once they say they are done (input tools are paused until then).${warn}`;
     },
   }),
   tool({
