@@ -124,17 +124,35 @@ describe('uBO adapter', () => {
     assert.match(r.text, /userResourcesLocation: http:\/\/127\.0\.0\.1:\d+\/resources\/bundle\.js\?v=\w+ \(served by this session's resource server\)/);
     await c.call('ubo_filters_add', { lines: ['127.0.0.1##+js(user-mark, A)'] });
     await c.call('navigate', { url: fx.url('/ubo.html') });
-    assert.match(await pageEval('document.documentElement.getAttribute("data-user-mark")'), /"A-r1"/);
+    // on a first visit uBO injects from its own process, which can land after load
+    r = await c.call('wait_for', { expr: 'document.documentElement.getAttribute("data-user-mark") === "A-r1"', timeout_ms: 5000 });
+    assert.ok(!r.isError, r.text);
     r = await c.call('ubo_reload_resources', {});
     assert.match(r.text, /unchanged/);
     write('r2');
     r = await c.call('ubo_reload_resources', {});
     assert.match(r.text, /uBO fetched bundle \w{12}/);
     await c.call('navigate', { url: 'reload' });
-    assert.match(await pageEval('document.documentElement.getAttribute("data-user-mark")'), /"A-r2"/);
+    r = await c.call('wait_for', { expr: 'document.documentElement.getAttribute("data-user-mark") === "A-r2"', timeout_ms: 5000 });
+    assert.ok(!r.isError, r.text);
     r = await c.call('ubo_test_scriptlet', { name: 'user-mark', args: ['T'] });
     assert.match(r.text, /injected \d+ time/);
     await c.call('ubo_filters_remove', { lines: ['127.0.0.1##+js(user-mark, A)'] });
+  });
+
+  it('a filter added while uBO is already reloading its filters is live on the next load', async () => {
+    for (let i = 0; i < 4; i++) {
+      const line = `127.0.0.1##+js(user-mark, J${i})`;
+      const running = c.call('ubo_lists', { [i % 2 ? 'enable' : 'disable']: ['plowe-0'] });
+      await new Promise((res) => setTimeout(res, 900));
+      const r = await c.call('ubo_filters_add', { lines: [line] });
+      assert.ok(!r.isError, r.text);
+      await running;
+      await c.call('navigate', { url: fx.url(`/ubo.html?join${i}`) });
+      const w = await c.call('wait_for', { expr: `(document.documentElement.getAttribute("data-user-mark") || "").startsWith("J${i}-")`, timeout_ms: 5000 });
+      assert.ok(!w.isError, w.text);
+      await c.call('ubo_filters_remove', { lines: [line] });
+    }
   });
 
   it('warm snapshots carry a "ubo" part: diffed and restored through uBO\'s messaging', async () => {

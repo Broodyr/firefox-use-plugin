@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { agentWindowSetting, ensureDir, loadConfig, mainProfileAddons, type Options, type WindowMode } from '../config.js';
 import { ToolError, fail } from '../errors.js';
-import { Bidi, BidiError, fromRemote, type BidiEvent } from '../transports/bidi.js';
+import { Bidi, BidiError, LAUNCH_PATIENCE_MS, fromRemote, type BidiEvent } from '../transports/bidi.js';
 import { clearOrphanBidiSession } from '../transports/rdp.js';
 import * as CS from './chromeScripts.js';
 import * as XS from './extScripts.js';
@@ -178,13 +178,14 @@ export class Browser {
     const bidi = new Bidi(`ws://127.0.0.1:${state.bidiPort}/session`);
     await bidi.connect();
     try {
-      await bidi.newSession(20000, PROMPT_CAPS);
+      await bidi.newSession(launched ? LAUNCH_PATIENCE_MS : 20000, PROMPT_CAPS);
     } catch (e) {
       // A crashed backend left its session behind; end it over RDP, then retry once.
-      // Also when session.new got no answer (seen right after launches under load; a new connection answers): if
-      // the session was created late, clear it; RDP may not be up yet then, which is fine
+      // Also when session.new got no answer: if the session was created late, clear it; RDP may not be up yet then, which is fine
       const timeout = e instanceof ToolError && e.code === 'BIDI_TIMEOUT';
       if (!(e instanceof BidiError) && !timeout) throw e;
+      // session.new waits for Firefox's startup to finish (the agent's browserStartupFinished), and so would a retry
+      if (timeout && launched) { bidi.close(); fail('LAUNCH_TIMEOUT', `Firefox had not finished starting after ${LAUNCH_PATIENCE_MS / 1000} s`, 'Usually a very busy disk. The next tool call starts a new Firefox.'); }
       bidi.close();
       try { await clearOrphanBidiSession(state.rdpPort); } catch (ce) { if (!timeout) throw ce; }
       const b2 = new Bidi(bidi.url);
@@ -200,6 +201,7 @@ export class Browser {
     state.ownerBackendPid = process.pid;
     const b = new Browser(bidi, state, opts);
     b.launchedNow = launched;
+    if (launched) bidi.commandTimeoutMs = LAUNCH_PATIENCE_MS;
     try { state.browserPid = await b.callChrome<number>('() => Services.appinfo.processID', null, (await b.chromeWindows())[0]); } catch { /* keep the launcher pid only */ }
     bidi.on('event', (e: BidiEvent) => b.onEvent(e));
     bidi.on('close', () => { b.dead = true; b.runClosers(); });
@@ -234,6 +236,7 @@ export class Browser {
     } catch (e: any) { b.attachNotes.push(`stylus: re-arming watched styles failed: ${e?.message ?? e}`); }
     // downloads guard: which session's tab started a download; non-local ones need the user's OK
     try { await b.callChrome(DL_GUARD_INSTALL); await syncDownloadApprovals(b); } catch (e: any) { b.launchNotes.push(`downloads guard not installed: ${e?.message ?? e}`); }
+    bidi.commandTimeoutMs = 30000;
     b.save();
     return b;
   }

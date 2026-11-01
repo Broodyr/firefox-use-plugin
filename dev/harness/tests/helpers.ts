@@ -135,11 +135,19 @@ export function namedProfile(cfg: any, home: string) {
 }
 export const NAMED_ARGS = ['--profile=test-named', '--profile-mode=named', '--headless'];
 
-/** Copy the fixture extension into the workspace and install it as a temporary add-on. */
+/**
+ * Copy the fixture extension into the workspace and install it as a temporary add-on. Returns once its background's
+ * startup writes are in storage (bg.js); the first storage.local call of an extension takes 0.6-1.3 s on Firefox 159.
+ */
 export async function installTestExt(c: McpClient, workspace: string): Promise<void> {
   fs.cpSync(path.join(ROOT, 'dev', 'harness', 'fixtures', 'test-ext'), path.join(workspace, 'test-ext'), { recursive: true });
   const r = await c.call('addons_install_local', { path: 'test-ext' });
   if (r.isError) throw new Error(r.text);
+  for (const [area, key] of [['local', 'greeting'], ['session', 'sess']]) {
+    let s = await c.call('ext_storage_get', { extension: 'test-ext', area, keys: [key] });
+    for (let i = 0; i < 40 && s.text.includes(`${key}: (absent)`); i++) { await sleep(250); s = await c.call('ext_storage_get', { extension: 'test-ext', area, keys: [key] }); }
+    if (s.isError || s.text.includes(`${key}: (absent)`)) throw new Error(`test-ext's startup write of ${key}: ${s.text}`);
+  }
 }
 
 export async function startServer(env: NodeJS.ProcessEnv, extraArgs: string[] = []): Promise<McpClient> {

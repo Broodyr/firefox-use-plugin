@@ -247,6 +247,14 @@ export class Debugger {
   // ------------------------------------------------------------ sources
   sourcesFor(url: string): Source[] { return [...this.sources.values()].filter((s) => s.url === url); }
 
+  /** Sources come as events, possibly after the navigate that loaded them has returned. false: none matched within 2 s. */
+  async waitForSource(match: (url: string) => boolean): Promise<boolean> {
+    for (const end = Date.now() + 2000; ; await sleep(50)) {
+      if ([...this.sources.values()].some((s) => match(s.url))) return true;
+      if (Date.now() > end) return false;
+    }
+  }
+
   /** URL or URL substring -> one source URL. Full URLs that aren't loaded yet are accepted (pending). */
   resolveUrl(q: string, prefix = ''): { url: string; loaded: boolean } {
     if (prefix && !q.startsWith(prefix) && /^[a-z][a-z0-9+.-]*:\/\//i.test(q)) fail('BAD_ARGS', `${q} is not a file of that extension (${prefix})`);

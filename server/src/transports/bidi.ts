@@ -3,6 +3,13 @@ import { ToolError } from '../errors.js';
 
 export interface BidiEvent { method: string; params: any }
 
+/**
+ * How long a command may take while a launch finishes. Firefox's main thread blocks on disk flushes during a first
+ * start (the startup cache's write holds a lock the first BiDi command needs): 2 s alone on a hard disk, over 60 s when
+ * the disk is busy. That Firefox is fine, and a 30 s timeout would kill it.
+ */
+export const LAUNCH_PATIENCE_MS = 120000;
+
 export class BidiError extends ToolError {
   constructor(public bidiError: string, message: string, public method: string) {
     super(`BIDI_${bidiError.toUpperCase().replace(/\s+/g, '_')}`, `${method}: ${message}`, bidiError === 'no such frame' ? 'That tab or frame just closed. tabs_list shows what is open.' : undefined);
@@ -16,6 +23,8 @@ export class Bidi extends EventEmitter {
   private pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void; method: string; timer: NodeJS.Timeout }>();
   closed = false;
   sessionId: string | null = null;
+  /** for commands that name no timeout; LAUNCH_PATIENCE_MS while a launch finishes */
+  commandTimeoutMs = 30000;
 
   constructor(public url: string) { super(); }
 
@@ -58,7 +67,7 @@ export class Bidi extends EventEmitter {
     if (msg.type === 'event') this.emit('event', { method: msg.method, params: msg.params } as BidiEvent);
   }
 
-  send<T = any>(method: string, params: Record<string, unknown> = {}, timeoutMs = 30000): Promise<T> {
+  send<T = any>(method: string, params: Record<string, unknown> = {}, timeoutMs = this.commandTimeoutMs): Promise<T> {
     if (this.closed) return Promise.reject(new ToolError('BIDI_CLOSED', `BiDi connection is closed (${method})`, 'Run ff_launch to reconnect.'));
     const id = ++this.id;
     return new Promise<T>((res, rej) => {

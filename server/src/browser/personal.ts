@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { detectMainProfile, loadConfig, setupCommand, type Options, type WindowMode } from '../config.js';
 import { ToolError, fail } from '../errors.js';
-import { Bidi, BidiError, type BidiEvent } from '../transports/bidi.js';
+import { Bidi, BidiError, LAUNCH_PATIENCE_MS, type BidiEvent } from '../transports/bidi.js';
 import { BidiHub } from './bidihub.js';
 import { currentClient } from './client.js';
 import { PROMPT_CAPS } from './dialogs.js';
@@ -113,7 +113,7 @@ export class PersonalBrowser extends Browser {
     await bidi.connect();
     let caps: { browserVersion?: string };
     try {
-      try { caps = await bidi.newSession(20000, PROMPT_CAPS); } catch (e) {
+      try { caps = await bidi.newSession(launched ? LAUNCH_PATIENCE_MS : 20000, PROMPT_CAPS); } catch (e) {
         // no answer (seen right after a launch under load): a new connection answers
         if (!(e instanceof ToolError && e.code === 'BIDI_TIMEOUT')) throw e;
         bidi.close();
@@ -136,10 +136,12 @@ export class PersonalBrowser extends Browser {
     b.launchNotes = launched ? [`started your Firefox (${dir}) with remote control on 127.0.0.1:${port}; it keeps running when this session ends`] : [`attached to your running Firefox (remote control on 127.0.0.1:${port})`];
     bidi.on('event', (e: BidiEvent) => { b.bidiHub.onEvent(e); b.onEvent(e); });
     bidi.on('close', () => { b.dead = true; b.bidiHub.close(); b.runClosers(); });
+    if (launched) bidi.commandTimeoutMs = LAUNCH_PATIENCE_MS;
     // only tab bookkeeping is subscribed for every tab; console and network are per agent tab (BidiHub.watch)
     await bidi.send('session.subscribe', { events: ['browsingContext.contextCreated', 'browsingContext.contextDestroyed', 'browsingContext.navigationStarted', 'browsingContext.userPromptOpened', 'browsingContext.userPromptClosed', 'network.authRequired'] });
     await b.ensureAgentWindow();
     await b.dialogs.syncAuth().catch(() => {});
+    bidi.commandTimeoutMs = 30000;
     b.save();
     return b;
   }

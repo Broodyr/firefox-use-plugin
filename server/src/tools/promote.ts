@@ -116,7 +116,7 @@ export const promoteTools = [
         // the extension aborts the navigation (Violentmonkey: NS_ERROR_ABORT, Stylus: NS_BINDING_ABORTED)
         await b.bidi.send('browsingContext.navigate', { context, url, wait: 'none' }).catch(() => {});
         // Violentmonkey opens its page in a new tab, Stylus turns this tab into it
-        let shownAsText = 0;
+        let shownAsText = 0, loadedAgain = false;
         while (!page && Date.now() - t0 < 15000) {
           await sleep(300);
           const all = await tops(b);
@@ -124,7 +124,13 @@ export const promoteTools = [
           const found = (own && isExtPage(own.url) ? own : null) ?? all.find((c) => !before.has(c.context) && c.context !== context && isExtPage(c.url));
           if (found) { page = found.context; pageUrl = found.url; break; }
           // Firefox showing the file itself: nothing caught it
-          if (own?.url === url && ++shownAsText > 10) break;
+          if (own?.url === url && ++shownAsText > 10) {
+            if (loadedAgain) break;
+            // or the extension was still starting and its request listener missed that load
+            loadedAgain = true;
+            shownAsText = 0;
+            await b.bidi.send('browsingContext.navigate', { context, url, wait: 'none' }).catch(() => {});
+          }
         }
         if (!page) {
           await b.closeTab(tab).catch(() => {});

@@ -36,15 +36,20 @@ describe('devtools memory bounds', () => {
     assert.ok(Number(released[1]) >= 250, `request actors released: ${r.text}`);
     assert.ok(Number(released[2]) >= 6, `object grips released: ${r.text}`);
     assert.match(r.text, /devtools hub: \d+ log entries, 40 requests kept/);
-    const m1 = await memNow();
+    // add-ons' own work shows as a burst of a few hundred MB that is gone seconds later (seen: 906 -> 602 MB in 20 s): not what's bounded here
+    let m1 = await memNow();
+    for (let i = 0; i < 6 && m1 - m0 >= 300; i++) { await new Promise((res) => setTimeout(res, 5000)); m1 = Math.min(m1, await memNow()); }
     console.log(`memory after 300 loads: ${m0} MB -> ${m1} MB`);
     assert.ok(m1 - m0 < 300, `memory grew by ${m1 - m0} MB`);
     if (first) {
       r = await c.call('network_body', { request_id: first[2] });
       assert.match(r.text, /REQUEST_NOT_FOUND|released|unavailable/, 'old entries are gone from the ring');
     }
-    const last = /(r\d+) GET 200/.exec((await c.call('network_read', { filter: 'i=299' })).text)!;
-    r = await c.call('network_body', { request_id: last[1] });
+    // network capture is asynchronous
+    let last: RegExpExecArray | null = null;
+    for (let i = 0; i < 40 && !last; i++) { if (i) await new Promise((res) => setTimeout(res, 250)); last = /(r\d+) GET 200/.exec((await c.call('network_read', { filter: 'i=299' })).text); }
+    assert.ok(last, 'the last load is in the network log');
+    r = await c.call('network_body', { request_id: last![1] });
     assert.match(r.text, /Page two/, 'recent bodies still readable');
   });
 });

@@ -107,7 +107,9 @@ __claude.mark('x-asked');
     r = await c.call('verify', { url: `${base}/news.html`, checks: ['[...document.querySelectorAll(".promo")].every((e) => e.style.display === "none")', { text: 'Article text.' }] });
     assert.match(r.text, /2\/2 check\(s\) passed/, r.text);
     assert.match(r.text, /0 new error\(s\)/, r.text);
+    // the background's write: an extension's first storage.local call opens its database (0.6-1.3 s on Firefox 159)
     r = await c.call('ext_storage_get', { extension: 'promo-hider@firefox-use', keys: ['hidden'] });
+    for (let i = 0; i < 40 && !/hidden[^\n]*[1-9]/.test(r.text); i++) { await new Promise((res) => setTimeout(res, 250)); r = await c.call('ext_storage_get', { extension: 'promo-hider@firefox-use', keys: ['hidden'] }); }
     assert.match(r.text, /hidden[^\n]*[1-9]/, r.text);
 
     // 6: a regression test, run headless from the recorded traffic

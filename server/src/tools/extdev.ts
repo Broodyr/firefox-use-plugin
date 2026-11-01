@@ -47,7 +47,8 @@ async function errorsSince(b: Browser, id: string, from: number): Promise<{ erro
   const entries = d.log.filter((e) => e.seq > from && e.addonId === id && (e.level === 'error' || e.kind !== 'console'))
     .sort((x, y) => x.ts - y.ts || own(x) - own(y));
   const line = (e: LogEntry) => `${e.text.slice(0, 300)}${e.url ? ` (${e.url.replace(/^moz-extension:\/\/[^/]+/, '')}${e.line ? `:${e.line}` : ''})` : ''}`;
-  const uncaught = (e: LogEntry) => e.kind === 'error' && !/^Content-Security-Policy:/.test(e.text);
+  // "after context unloaded": the old instance's pending call, cut off by the reload itself
+  const uncaught = (e: LogEntry) => e.kind === 'error' && !/^Content-Security-Policy:|^Promise (resolved|rejected) after context unloaded/.test(e.text);
   return { errors: entries.filter(uncaught).slice(-10).map(line), logged: entries.filter((e) => !uncaught(e)).slice(-10).map(line) };
 }
 

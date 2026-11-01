@@ -48,7 +48,6 @@ async function scriptUrl(b: Browser, d: Debugger, script: string): Promise<strin
   let rel = Object.keys(links).find((k) => k === script || k === script.replace(/\\/g, '/'));
   if (!rel) { try { rel = relPath(script).rel; if (!links[rel]) rel = undefined; } catch { rel = undefined; } }
   const link = rel ? links[rel] : Object.values(links).find((l) => l.name === script || String(l.id) === script);
-  const urls = [...new Set([...d.sources.values()].map((s) => s.url))];
   if (link?.mode === 'fast') {
     fail('NOT_DEBUGGABLE', `"${link.name}" runs in fast mode: Firefox does not show userScripts-API sources to the debugger`,
       'To set breakpoints, install it in manager mode (us_install mode "manager") with @inject-into content while debugging. eval with realm {kind:"userscript", script} still works in fast mode.');
@@ -60,7 +59,9 @@ async function scriptUrl(b: Browser, d: Debugger, script: string): Promise<strin
     id = String(s!.id);
   }
   const host = await b.callChrome<string | null>(`({ id }) => WebExtensionPolicy.getByID(id)?.mozExtensionHostname ?? null`, { id: VM_ID });
-  const hit = urls.find((u) => u.startsWith(`moz-extension://${host}/`) && u.endsWith(`.user.js#${id}`));
+  const isScript = (u: string) => u.startsWith(`moz-extension://${host}/`) && u.endsWith(`.user.js#${id}`);
+  await d.waitForSource(isScript);
+  const hit = [...d.sources.values()].map((s) => s.url).find(isScript);
   if (!hit) {
     fail('SOURCE_NOT_FOUND', `Violentmonkey script #${id} has no loaded source`,
       'Load a page where it runs first (then reload to hit top-level code). us_logs shows why a script did not run.');
@@ -266,7 +267,10 @@ export const debuggerTools = [
             if (!host) fail('EXTENSION_DISABLED', `${ext.name} is not running`);
             prefix = `moz-extension://${host}/`;
           }
-          url = d.resolveUrl(loc.url!, prefix).url;
+          // only a bare name fails when no source matches: full URLs and an extension's files wait as pending breakpoints
+          const q = loc.url!;
+          if (!prefix && !/^[a-z][a-z0-9+.-]*:\/\//i.test(q) && !q.startsWith('claude-fast/')) await d.waitForSource((u) => u.includes(q));
+          url = d.resolveUrl(q, prefix).url;
         }
         if (/^(chrome|resource):/.test(url)) fail('BAD_ARGS', 'breakpoints in browser chrome code are refused (a pause would freeze the browser)');
         bp = await d.setLine({ url, line, column: loc.column, condition: a.condition, log: a.log_message, label: url, file, fileLine });

@@ -112,7 +112,9 @@ describe('tabs closed or opened behind the tools, and a Firefox that exits', () 
   it('an add-on page that moves itself (tabs.create, then closes): the new tab is an agent tab and calls follow it', async () => {
     await c.call('tabs_create', { url });
     await c.call('eval', { code: "browser.runtime.sendMessage('move'); return 1" });
-    for (let i = 0; i < 20 && !(await c.call('tabs_list', { include_user: true })).text.includes('other.html'); i++) await sleep(150);
+    // the new tab is there before the page closes itself
+    const moved = async () => { const t = (await c.call('tabs_list', { include_user: true })).text; return t.includes('other.html') && !t.includes(url); };
+    for (let i = 0; i < 40 && !(await moved()); i++) await sleep(150);
     const shot = await c.call('screenshot', { scale: 0.2 });
     assert.ok(!shot.isError, shot.text);
     const r = await c.call('tabs_list', { include_user: true });

@@ -266,12 +266,20 @@ export async function readFilters(b: Browser): Promise<{ content: string; enable
   return { content: String(r?.content ?? ''), enabled: r?.enabled !== false, trusted: !!r?.trusted };
 }
 
-/** Save My filters and apply them (writeUserFilters + the mandatory reloadAllFilters). */
+/**
+ * Apply what was just written. reloadAllFilters joins a load already running (a list update, uBO's startup, another
+ * tool), which may have read the filters before the write: nothing would change until the next reload. The second
+ * one starts after the first has ended, so after the write.
+ */
+const RELOAD = [{ channel: 'default', msg: { what: 'reloadAllFilters' } }, { channel: 'default', msg: { what: 'reloadAllFilters' } }];
+export const reloadFilters = (b: Browser) => uboBatch(b, RELOAD);
+
+/** Save My filters and apply them (writeUserFilters + the mandatory reload). */
 export async function writeFilters(b: Browser, content: string, enabled: boolean, trusted: boolean): Promise<number> {
   const t0 = Date.now();
   await uboBatch(b, [
     { channel: 'dashboard', msg: { what: 'writeUserFilters', content, enabled, trusted } },
-    { channel: 'default', msg: { what: 'reloadAllFilters' } },
+    ...RELOAD,
   ]);
   return Date.now() - t0;
 }
@@ -306,7 +314,7 @@ export async function selectedLists(b: Browser): Promise<{ selected: string[]; a
 export async function setLists(b: Browser, selected: string[]): Promise<void> {
   await uboBatch(b, [
     { channel: 'default', msg: { what: 'applyFilterListSelection', toSelect: selected } },
-    { channel: 'default', msg: { what: 'reloadAllFilters' } },
+    ...RELOAD,
   ]);
 }
 

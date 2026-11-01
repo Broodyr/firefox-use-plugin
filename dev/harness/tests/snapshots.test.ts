@@ -45,8 +45,9 @@ describe('scope and snapshots', () => {
     assert.match(r.text, /ext_storage_set:/);
     assert.match(r.text, /storage\.local\.greeting -> "hi"/);
     assert.match(r.text, /storage\.local\.extra -> \(removed\)/);
+    // what this test changed is back (Firefox's own bookkeeping prefs can change at any time: PREF_SKIP lists those seen)
     r = await c.call('snapshot_diff', { a: base });
-    assert.match(r.text, /no differences/);
+    assert.doesNotMatch(r.text, /browser\.cf\.snap|storage\./, r.text);
     await c.call('ext_storage_set', { extension: 'test-ext', items: { greeting: 'again' } });
     r = await c.call('restore', { id: base, parts: ['ext_storage:test-ext@firefox-use'] });
     assert.match(r.text, /storage\.local: 1 set, 0 removed\nreloaded firefox-use test extension/);

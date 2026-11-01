@@ -8,7 +8,7 @@ import { extCall, contentTarget } from '../browser/realms.js';
 import { sleep } from '../browser/launcher.js';
 import type { Browser } from '../browser/session.js';
 import {
-  UBO_ID, extTabId, readFilters, readHidden, renderUboEntry, selectedLists, setLists, uboBatch, uboLint, uboLogger, uboRef, uboSend,
+  UBO_ID, extTabId, readFilters, readHidden, reloadFilters, renderUboEntry, selectedLists, setLists, uboBatch, uboLint, uboLogger, uboRef, uboSend,
   writeFilters, writeHidden, type LintResult, type UboEntry,
 } from '../adapters/ubo.js';
 import { registerUndo } from '../snapshots/undo.js';
@@ -513,7 +513,7 @@ async function applyResources(b: Browser, extra: string[], force: boolean): Prom
     await writeHidden(b, { userResourcesLocation: next });
     await fetched;
     await sleep(150); // uBO parses right after the fetch resolves
-    await uboSend(b, 'default', { what: 'reloadAllFilters' });
+    await reloadFilters(b);
     lines.push(hit
       ? `uBO fetched bundle ${bundle.hash} from the resource server and reloaded (${Date.now() - t0} ms)`
       : `WARNING: uBO did not fetch the bundle within 10 s (userResourcesLocation is set to ${url}); check ubo_logger for "Reloading" messages`);
