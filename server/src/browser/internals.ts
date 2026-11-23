@@ -15,7 +15,7 @@ import { MSGLOG_INSTALL } from './msglog.js';
  * support-window job fails when a new Firefox release means this should move up (dev/support-window.mjs). ESR isn't
  * supported.
  */
-export const MIN_FIREFOX = 158;
+export const MIN_FIREFOX = 159;
 
 /** For the launch notes and ff_status: a line when this Firefox is older than the support window, else null. */
 export function firefoxSupportNote(version: string | undefined): string | null {
@@ -38,14 +38,13 @@ export const TAB_TRACKER = `
 `;
 
 /**
- * Prelude: `RecommendedPreferences` and `recommended` ([name, value] pairs), the remote agent's automation prefs,
+ * Prelude: `recommended` ([name, value] pairs), the remote agent's automation prefs,
  * parsed from its module source (the list isn't exported). Throws when the source no longer has the list.
  */
 export const RECOMMENDED = `
-  const { RecommendedPreferences } = ChromeUtils.importESModule("chrome://remote/content/shared/RecommendedPreferences.sys.mjs");
   const src = await (await fetch("chrome://remote/content/shared/RecommendedPreferences.sys.mjs")).text();
   const start = src.indexOf("const COMMON_PREFERENCES");
-  if (start < 0 || !RecommendedPreferences || typeof RecommendedPreferences.applyPreferences !== "function" || typeof RecommendedPreferences.alteredPrefs?.has !== "function") throw new Error("RecommendedPreferences internals changed");
+  if (start < 0) throw new Error("RecommendedPreferences internals changed");
   const block = src.slice(start, src.indexOf("]);", start));
   const recommended = [];
   for (const m of block.matchAll(/\\[\\s*"([^"]+)",\\s*(true|false|-?\\d+|"(?:[^"\\\\]|\\\\.)*")\\s*,?\\s*\\]/g)) recommended.push([m[1], JSON.parse(m[2])]);

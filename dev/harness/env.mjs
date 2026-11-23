@@ -13,16 +13,16 @@ export function realConfig() {
   try { return JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch { return {}; }
 }
 
-export const PINS = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'test-addons.json'), 'utf8'));
+export const ADDONS = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'test-addons.json'), 'utf8'));
 /** npm run test:setup's copies (git-ignored). */
 export const TEST_ADDONS_DIR = path.join(import.meta.dirname, '.test-addons');
-/** In every test profile (the template): uBO and Violentmonkey; optional pins (Stylus) only where a test installs them. */
-export const CORE_FILES = PINS.addons.filter((a) => !a.optional).map((a) => `${a.id}.xpi`);
+/** In every test profile (the template): uBO and Violentmonkey; optional ones (Stylus) only where a test installs them. */
+export const CORE_FILES = ADDONS.addons.filter((a) => !a.optional).map((a) => `${a.id}.xpi`);
 
 const hasCore = (dir) => !!dir && CORE_FILES.every((f) => fs.existsSync(path.join(dir, f)));
 /**
  * Where test profiles get uBlock Origin and Violentmonkey: FIREFOX_USE_TEST_ADDONS, else the copies setup.ps1 staged
- * from the user's own Firefox (the versions they run), else npm run test:setup's pinned copies. null: none of them.
+ * from the user's own Firefox (the versions they run), else npm run test:setup's copies (AMO's current versions). null: none of them.
  */
 export function coreAddons() {
   const sources = [[process.env.FIREFOX_USE_TEST_ADDONS, 'FIREFOX_USE_TEST_ADDONS'], [realConfig().addonsDir, 'staged by setup.ps1'], [TEST_ADDONS_DIR, 'npm run test:setup']];
@@ -30,7 +30,7 @@ export function coreAddons() {
   return null;
 }
 
-/** A pinned add-on's .xpi (e.g. the optional Stylus), from the same sources as coreAddons(); null when none has it. */
+/** A test add-on's .xpi (e.g. the optional Stylus), from the same sources as coreAddons(); null when none has it. */
 export function addonFile(id) {
   for (const dir of [process.env.FIREFOX_USE_TEST_ADDONS, realConfig().addonsDir, TEST_ADDONS_DIR]) {
     const f = dir && path.join(dir, `${id}.xpi`);
@@ -109,7 +109,7 @@ export function preflight({ serverRoot = ROOT, addons = true, claudeDev = false,
   if (process.env.FIREFOX_USE_TEST_FIREFOX && !testFirefox()) problems.push(`FIREFOX_USE_TEST_FIREFOX is set, but there is no firefox.exe at ${process.env.FIREFOX_USE_TEST_FIREFOX}.`);
   else if (!firefoxPath()) problems.push('Firefox isn\'t installed (or not where Windows registers it): install the current release.');
   if (addons && !coreAddons()) {
-    problems.push('The test profiles need uBlock Origin and Violentmonkey. Run npm run test:setup (copies or downloads the pinned versions\n    into dev/harness/.test-addons/), or setup\\setup.ps1, which copies yours from your own Firefox.');
+    problems.push('The test profiles need uBlock Origin and Violentmonkey. Run npm run test:setup (copies or downloads the current versions from AMO\n    into dev/harness/.test-addons/), or setup\\setup.ps1, which copies yours from your own Firefox.');
   }
   if (claudeDev && !claudeDevProfile()) problems.push(CLAUDE_DEV_HELP);
   if (!problems.length) return true;

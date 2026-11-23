@@ -1,5 +1,5 @@
 // Stylus adapter: check / install / live update / watch / two-way sync / enable / vars / uninstall, with undo
-// and the snapshot "stylus" part. Stylus (pinned in test-addons.json, optional) is installed into the throwaway
+// and the snapshot "stylus" part. Stylus (in test-addons.json, optional) is installed into the throwaway
 // profile as a temporary add-on; the test is skipped when no copy is available (npm run test:setup).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

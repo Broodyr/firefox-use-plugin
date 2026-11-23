@@ -183,10 +183,10 @@ export const timingTools = [
   }),
   tool({
     name: 'pause_at_start',
-    description: 'Navigate and pause BEFORE any script of the page runs (document-start userscripts included), so breakpoints can be set in code that runs at load. Other extensions\' content scripts are skipped unless include_extensions. Then bp_set, and resume.',
+    description: 'Navigate and pause BEFORE any script of the page runs (document-start userscripts included), so breakpoints can be set in code that runs at load. Other extensions\' content scripts and the code they inject into the page (e.g. uBO scriptlets) are skipped unless include_extensions. Then bp_set, and resume.',
     args: {
       url: z.string().optional().describe('Default: reload the current page'),
-      include_extensions: z.boolean().default(false).describe('Also stop in other extensions\' content scripts'),
+      include_extensions: z.boolean().default(false).describe('Also stop in other extensions\' content scripts and the code they inject into the page'),
       timeout_ms: z.number().int().positive().max(60000).default(15000),
       tab: tabArg,
     },
@@ -200,16 +200,24 @@ export const timingTools = [
       const target = url.replace(/#.*$/, '');
       let pid: number | undefined;
       let done = false;
-      const hook: PauseHook = (p, t) => {
+      let skippedInjected = 0;
+      const hook: PauseHook = async (p, t) => {
         if (done || p.why?.type !== 'eventBreakpoint' || p.why?.breakpoint !== FIRST_STATEMENT) return undefined;
         if (pid !== undefined && t?.processID !== pid) return 'resume';
-        const src = d.sourceOf(p.frame?.where?.actor)?.url;
+        // the source can be reported just after the pause: wait briefly, an unknown source counts as the page's
+        const actor = p.frame?.where?.actor;
+        const src = (d.sourceOf(actor) ?? (p.frame?.type === 'global' ? await d.waitSourceActor(actor, 1000) : undefined))?.url;
+        if (done) return 'resume';
         const thisUrl: string = p.frame?.this?.preview?.url ?? '';
         const isVm = !!src && VM_SRC.test(src);
+        // code an extension runs in the page's own world (world MAIN injection, e.g. uBO's scriptlets on Firefox 160+):
+        // no URL, so Firefox names it "<anonymous code>"; the page's own scripts always have one
+        const isInjected = !!src && src.startsWith('<');
+        const isExt = !!src && (src.startsWith('moz-extension:') || isInjected) && !isVm;
         // a script of the page itself: a top-level script (not an eval some tool or extension runs) in the page's window
-        const isPage = p.frame?.type === 'global' && thisUrl.replace(/#.*$/, '') === target && (!src || !src.startsWith('moz-extension:'));
-        const isExt = !!src && src.startsWith('moz-extension:') && !isVm;
+        const isPage = p.frame?.type === 'global' && thisUrl.replace(/#.*$/, '') === target && !isExt;
         if (isVm || isPage || (isExt && a.include_extensions)) { done = true; return 'keep'; }
+        if (isInjected && thisUrl.replace(/#.*$/, '') === target) skippedInjected++;
         return 'resume';
       };
       d.pauseHooks.unshift(hook);
@@ -222,7 +230,9 @@ export const timingTools = [
         const p = await Promise.race([next.promise, sleep(a.timeout_ms).then(() => null)]);
         next.cancel();
         if (!p) return `no script ran in ${url} within ${a.timeout_ms} ms (nothing to pause in)`;
-        return [`paused at the first script of ${url}:`, await pauseSummary(d, p), 'Set breakpoints now (bp_set), then resume. The pause auto-resumes after 60 s.'].join('\n');
+        return [`paused at the first script of ${url}:`, await pauseSummary(d, p),
+          ...(skippedInjected ? [`(skipped ${skippedInjected} script(s) an extension injected into the page before it, e.g. uBO scriptlets; include_extensions: true stops there)`] : []),
+          'Set breakpoints now (bp_set), then resume. The pause auto-resumes after 60 s.'].join('\n');
       } finally {
         done = true;
         d.pauseHooks.splice(d.pauseHooks.indexOf(hook), 1);

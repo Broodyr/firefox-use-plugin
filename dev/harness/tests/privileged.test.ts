@@ -92,8 +92,9 @@ describe('privileged', () => {
     assert.match(r.text, /SECRET-VALUE/);
     r = await c.call('ext_storage_get', { extension: 'test-ext', unmask: ['password'] });
     assert.match(r.text, /DENIED/);
-    // the extension saw the writes (storage.onChanged in its background)
-    r = await c.call('wait_for_console', { pattern: 'storage changed local token', timeout_ms: 5000 });
+    // the extension saw the writes (storage.onChanged in its background); since c0: the entry may already be in,
+    // logged during the gets above, and wait_for_console otherwise counts only entries after it starts
+    r = await c.call('wait_for_console', { pattern: 'storage changed local token', since: 'c0', timeout_ms: 5000 });
     assert.match(r.text, /\[extension:firefox-use test extension\] test-ext storage changed local token/);
     r = await c.call('ext_storage_remove', { extension: 'test-ext', keys: ['token', 'plain'] });
     assert.ok(!r.isError, r.text);

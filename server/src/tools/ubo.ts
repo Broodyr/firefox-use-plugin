@@ -403,9 +403,12 @@ export const uboTools = [
       const short = a.name.replace(/\.js$/, '');
       const inj = r.entries.filter((e) => e.type === 'scriptlet' && e.filter?.includes(short));
       const msgs = r.entries.filter((e) => e.realm === 'message' && e.text?.includes(short));
+      // uBO 1.77+ logs an injection even for a scriptlet it can't find; its console says so
+      const missing = r.console.some((l) => l.includes(`Can't find ${short}.js scriptlet`));
       return [
         `${filter} (in-memory, not saved), tab reloaded in ${r.reloadMs} ms`,
-        inj.length ? `injected ${inj.reduce((n, e) => n + e.count, 0)} time(s)` : 'NOT injected: uBO logged no injection (unknown scriptlet name? not loaded from userResourcesLocation? a trusted-* token on an untrusted source?)',
+        missing ? `NOT injected: uBO has no scriptlet "${short}" (not built in, and not loaded from userResourcesLocation)`
+        : inj.length ? `injected ${inj.reduce((n, e) => n + e.count, 0)} time(s)` : 'NOT injected: uBO logged no injection (unknown scriptlet name? not loaded from userResourcesLocation? a trusted-* token on an untrusted source?)',
         ...msgs.slice(-10).map((e) => renderUboEntry(e, 'normal')),
         ...(r.console.length ? ['console during the load:', ...r.console] : []),
       ].join('\n');
@@ -456,7 +459,9 @@ export const uboTools = [
       const file = path.join(stateDir('artifacts'), `ubo-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
       fs.writeFileSync(file, JSON.stringify(r.userData, null, 1));
       const u = r.userData;
-      return `${file}\nuBO ${u.version} · ${(u.selectedFilterLists ?? []).length} lists · My filters ${String(u.userFilters ?? '').split('\n').filter((l: string) => l.trim()).length} line(s) · ${Object.keys(u.hiddenSettings ?? {}).length} advanced setting(s) changed`;
+      // uBO 1.77+ backs My filters up as an array of lines, older versions as one string
+      const lines: string[] = Array.isArray(u.userFilters) ? u.userFilters : String(u.userFilters ?? '').split('\n');
+      return `${file}\nuBO ${u.version} · ${(u.selectedFilterLists ?? []).length} lists · My filters ${lines.filter((l) => String(l).trim()).length} line(s) · ${Object.keys(u.hiddenSettings ?? {}).length} advanced setting(s) changed`;
     },
   }),
   tool({

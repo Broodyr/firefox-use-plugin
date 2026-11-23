@@ -15,7 +15,7 @@ const CORE = new Set<string>(CORE_FILES);
  * Throwaway profiles in tests are copies of a clean TEMPLATE (setup/user.js + uBO + Violentmonkey, nothing of the
  * user's), not of claude-dev: smaller and faster to copy, the user's extensions, prefs and data never change a
  * test, and a machine without claude-dev can run the suite. The add-ons come from env.mjs coreAddons() (the user's
- * staged copies, else npm run test:setup's pinned ones). Built once per Firefox build / add-on files / user.js
+ * staged copies, else npm run test:setup's, AMO's current versions). Built once per Firefox build / add-on files / user.js
  * (stamp), shared by parallel test files (lock). CF_TEST_FROM_CLAUDE_DEV=1 runs on copies of claude-dev instead.
  */
 const TEMPLATE_ROOT = path.join(os.tmpdir(), 'cf-test-template');

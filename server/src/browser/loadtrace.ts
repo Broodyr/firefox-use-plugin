@@ -12,22 +12,16 @@ import type { Devtools, TargetInfo } from './devtools.js';
 export type ExecRecord = [number, string | null, number, string | null, string, string];
 
 /**
- * Prelude: `addDebuggerToGlobal` from jsdebugger.sys.mjs, which Firefox 159 moved from resource://gre/modules/ to
- * moz-src:///devtools/platform/ (Mozilla is moving modules to moz-src URLs); every error is reported when neither
- * loads. Also used by debugger.ts.
- * compat(firefox < 159): the resource://gre/modules/ URL.
+ * Prelude: `addDebuggerToGlobal` from jsdebugger.sys.mjs (moz-src:///devtools/platform/ since Firefox 159; it was
+ * under resource://gre/modules/ before). Also used by debugger.ts.
  */
 export const ADD_DEBUGGER = `
   const addDebuggerToGlobal = (() => {
-    const errs = [];
-    for (const url of ["moz-src:///devtools/platform/jsdebugger.sys.mjs", "resource://gre/modules/jsdebugger.sys.mjs"]) {
-      try {
-        const m = ChromeUtils.importESModule(url);
-        if (typeof m.addDebuggerToGlobal === "function") return m.addDebuggerToGlobal;
-        errs.push(url + ": no addDebuggerToGlobal");
-      } catch (e) { errs.push(url + ": " + (e && e.message || e)); }
-    }
-    throw new Error("jsdebugger.sys.mjs could not be loaded (" + errs.join("; ") + ")");
+    const url = "moz-src:///devtools/platform/jsdebugger.sys.mjs";
+    let m;
+    try { m = ChromeUtils.importESModule(url); } catch (e) { throw new Error("jsdebugger.sys.mjs could not be loaded (" + url + ": " + (e && e.message || e) + ")"); }
+    if (typeof m.addDebuggerToGlobal !== "function") throw new Error("jsdebugger.sys.mjs could not be loaded (" + url + ": no addDebuggerToGlobal)");
+    return m.addDebuggerToGlobal;
   })();
 `;
 

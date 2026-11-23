@@ -1,6 +1,6 @@
 // Login handoff (ff_handoff mode "login"): the profile reopens as an ordinary Firefox (no remote agent), other tools
 // get LOGIN_IN_PROGRESS, ff_handback resumes automation on the same profile with what the login left (cookies),
-// approvals carried over. And: automation prefs a kill left behind are tracked again and gone after a clean quit.
+// approvals carried over. And: automation prefs a kill left behind are cleared at the next launch.
 // Headless here (FIREFOX_USE_TEST_LOGIN): the "user" is a cookie the plain window gets from the site, and the
 // plain window is killed (a headless window can't be closed like a user would).
 import assert from 'node:assert/strict';
@@ -35,7 +35,7 @@ describe('login handoff and leftover automation prefs', () => {
 
   it('leftover automation prefs are noticed, and gone after a clean quit', async () => {
     const r = await c.call('ff_launch', {});
-    assert.match(r.text, /2 automation pref\(s\) left behind by an unclean shutdown are (cleared|tracked again)/, r.text);
+    assert.match(r.text, /2 automation pref\(s\) left behind by an unclean shutdown are cleared/, r.text);
     await c.call('ff_quit', {});
     const prefs = fs.readFileSync(path.join(profileDir, 'prefs.js'), 'utf8');
     assert.doesNotMatch(prefs, /safebrowsing\.malware\.enabled/);

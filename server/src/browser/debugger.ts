@@ -21,9 +21,11 @@ interface Target { actor: string; type: string; url?: string; threadActor?: stri
 
 /**
  * A pause hook sees every pause before it is reported: "resume" swallows it (resumed at once, never reported),
- * "keep" reports it as a normal pause, undefined lets the next hook decide (trace_load, pause_at_start).
+ * "keep" reports it as a normal pause, undefined lets the next hook decide (trace_load, pause_at_start). A hook may
+ * return a promise (e.g. to wait for the paused script's source, which can be reported after the pause).
  */
-export type PauseHook = (p: any, target: Target | undefined) => 'resume' | 'keep' | undefined;
+type PauseVerdict = 'resume' | 'keep' | undefined;
+export type PauseHook = (p: any, target: Target | undefined) => PauseVerdict | Promise<PauseVerdict>;
 export const FIRST_STATEMENT = 'script.source.firstStatement';
 interface Source { actor: string; url: string }
 
@@ -183,7 +185,7 @@ export class Debugger {
           if (type === 'source') for (const s of arr) if (s.url) this.addSource({ actor: s.actor, url: s.url });
         }
         break;
-      case 'paused': this.onPaused(p); break;
+      case 'paused': void this.onPaused(p); break;
       case 'resumed': { const x = this.paused.get(p.from); if (x) { clearTimeout(x.timer); this.paused.delete(p.from); } break; }
     }
   }
@@ -198,7 +200,7 @@ export class Debugger {
     return undefined;
   }
 
-  private onPaused(p: any) {
+  private async onPaused(p: any) {
     const why = p.why?.type;
     if (why === 'attached' || why === 'interrupted') return;
     const target = this.threadTarget(p.from);
@@ -209,7 +211,8 @@ export class Debugger {
       return;
     }
     for (const h of [...this.pauseHooks]) {
-      const v = h(p, target);
+      let v = h(p, target);
+      if (v instanceof Promise) v = await v.catch(() => undefined);
       if (v === 'resume') { this.rdp.request(p.from, 'resume', { resumeLimit: null }).catch(() => {}); return; }
       if (v === 'keep') break;
     }

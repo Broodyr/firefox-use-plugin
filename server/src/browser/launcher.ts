@@ -248,8 +248,8 @@ function hasContentProcess(profileDir: string): boolean {
 
 /**
  * Environment for a Firefox the server starts. System access (BiDi's chrome scope, which every privileged tool
- * needs) is the MOZ_REMOTE_ALLOW_SYSTEM_ACCESS environment variable since Firefox 159; the --remote-allow-system-access
- * flag that older versions need is going away and no longer suffices there. A Firefox that must not have system
+ * needs) is the MOZ_REMOTE_ALLOW_SYSTEM_ACCESS environment variable (Firefox 159 replaced the
+ * --remote-allow-system-access flag with it). A Firefox that must not have system
  * access (personal mode, the login window) gets the variable removed, even if the user's environment sets it.
  */
 export function firefoxEnv(systemAccess: boolean): NodeJS.ProcessEnv {
@@ -269,8 +269,7 @@ export async function launchFirefox(opts: Options, key: string): Promise<RunStat
   const bidiPort = await freePort();
   const rdpPort = await freePort();
   const args = ['-no-remote', '-profile', dir,
-    // compat(firefox < 159): --remote-allow-system-access (159+: MOZ_REMOTE_ALLOW_SYSTEM_ACCESS, firefoxEnv)
-    '--remote-debugging-port', String(bidiPort), '--remote-allow-system-access',
+    '--remote-debugging-port', String(bidiPort), // system access: MOZ_REMOTE_ALLOW_SYSTEM_ACCESS (firefoxEnv)
     '--start-debugger-server', String(rdpPort)];
   if (opts.headless) args.push('--headless');
   const logFile = firefoxLogPath(key);
@@ -335,7 +334,7 @@ export const profileLocked = (dir: string) => profilePids(dir).length > 0;
 export function launchPlain(key: string, profileDir: string, url: string, agentUrls: string[], headless = false): LoginState {
   const cfg = loadConfig();
   const out = fs.openSync(path.join(ensureDir(cfg.runDir), `${key}.login.log`), 'w');
-  // no --remote-debugging-port / --remote-allow-system-access / debugger server: an ordinary Firefox
+  // no --remote-debugging-port / system access / debugger server: an ordinary Firefox
   const child = spawn(cfg.firefoxPath, ['-no-remote', '-profile', profileDir, ...(headless ? ['--headless'] : []), url], { detached: true, stdio: ['ignore', out, out], windowsHide: false, env: firefoxEnv(false) });
   child.unref();
   fs.closeSync(out);
