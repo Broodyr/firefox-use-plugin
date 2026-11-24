@@ -33,7 +33,18 @@ const PORT = `
     const timer = setTimeout(() => { s.pending.delete(id); rej(new Error('uBO did not answer ' + channel + '/' + msg.what + ' within ' + ms + ' ms')); }, ms);
     s.pending.set(id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } });
     s.port.postMessage({ channel, msgId: id, msg });
-  });`;
+  });
+  // uBO answers messages while it is still starting (long after an update: it recompiles every list), with state
+  // it hasn't loaded yet (My filters reads as disabled) and filters that don't apply. Wait once per uBO instance
+  // (this frame lives in uBO's background document, so a restarted uBO starts over).
+  if (!s.ready) {
+    const until = Date.now() + 60000;
+    while ((await send('default', { what: 'readyToFilter' }, 10000)) !== true) {
+      if (Date.now() > until) throw new Error('uBO is still starting (not ready to filter after 60 s)');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    s.ready = true;
+  }`;
 
 /** One request on a uBO messaging channel ("dashboard", "loggerUI", "default", ...). */
 export async function uboSend<T = any>(b: Browser, channel: string, msg: Record<string, unknown>, timeoutMs = 30000): Promise<T> {
@@ -41,7 +52,11 @@ export async function uboSend<T = any>(b: Browser, channel: string, msg: Record<
   try {
     return await extCall<T>(b, ext, `${PORT}\nreturn await send(${JSON.stringify(channel)}, ${JSON.stringify(msg)}, ${timeoutMs});`, timeoutMs + 5000);
   } catch (e: any) {
-    if (e instanceof ToolError && e.code === 'EVAL_EXCEPTION') throw new ToolError('UBO_ERROR', e.message.replace(/ \(in extension:.*\)$/, ''), 'uBO internals may have changed in this version (check ubo_status).');
+    if (e instanceof ToolError && e.code === 'EVAL_EXCEPTION') {
+      throw new ToolError('UBO_ERROR', e.message.replace(/ \(in extension:.*\)$/, ''), /still starting/.test(e.message)
+        ? 'Try again in a minute; uBO recompiles all its lists after an update.'
+        : 'uBO internals may have changed in this version (check ubo_status).');
+    }
     throw e;
   }
 }
