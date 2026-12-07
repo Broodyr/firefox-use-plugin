@@ -17,6 +17,9 @@ describe('privileged', () => {
     let r = await c.call('eval_privileged', { code: 'return { v: Services.appinfo.name, n: [1, 2] }' });
     assert.ok(!r.isError, r.text);
     assert.match(r.text, /"v": "Firefox"/);
+    // a Shift held anywhere on the desktop at launch must not start it in Troubleshoot Mode (a hidden modal: startup hangs)
+    r = await c.call('eval_privileged', { code: 'return { safe: Services.appinfo.inSafeMode, key: Services.env.get("MOZ_DISABLE_SAFE_MODE_KEY") }' });
+    assert.match(r.text, /"safe": false[\s\S]*"key": "1"/);
     r = await c.call('eval_privileged', { code: 'throw new Error("nope")' });
     assert.match(r.text, /PRIVILEGED_EXCEPTION[\s\S]*nope/);
     for (const code of ['return Services.logins.getAllLogins()', 'return ChromeUtils.importESModule("resource://gre/modules/FxAccounts.sys.mjs")', 'return IOUtils.read(PathUtils.join(PathUtils.profileDir, "key4.db"))']) {

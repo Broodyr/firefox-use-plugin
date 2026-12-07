@@ -251,9 +251,14 @@ function hasContentProcess(profileDir: string): boolean {
  * needs) is the MOZ_REMOTE_ALLOW_SYSTEM_ACCESS environment variable (Firefox 159 replaced the
  * --remote-allow-system-access flag with it). A Firefox that must not have system
  * access (personal mode, the login window) gets the variable removed, even if the user's environment sets it.
+ *
+ * MOZ_DISABLE_SAFE_MODE_KEY: Firefox starts in Troubleshoot Mode (safe mode) when Shift is held at launch, and on
+ * Windows that reads the global keyboard state, so the user typing a capital letter anywhere at that moment is enough.
+ * Its "Open in Troubleshoot Mode?" dialog is modal and comes before the first window: headless or parked, nobody sees
+ * it, and startup (and BiDi's session.new) waits forever. A Firefox we start never needs that shortcut.
  */
 export function firefoxEnv(systemAccess: boolean): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, MOZ_DISABLE_SAFE_MODE_KEY: '1' };
   if (systemAccess) env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = '1';
   else delete env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS;
   return env;
