@@ -74,6 +74,8 @@ export const PROBES: Probe[] = [
       if (typeof w.customElements.get("tab-group")?.prototype?.addTabs !== "function") bad.push("tab-group addTabs");
       if (typeof g.tabs?.find !== "function") bad.push("tabs");
       if (!g.selectedTab || g.getTabForBrowser(g.selectedTab.linkedBrowser) !== g.selectedTab) bad.push("selectedTab/getTabForBrowser");
+      // a tab still loading its first page (an add-on's tabs.create) has that URL here; currentURI says about:blank
+      else if (!("userTypedValue" in g.selectedTab.linkedBrowser)) bad.push("browser.userTypedValue");
       return !bad.length || "gBrowser changed: " + bad.join(", "); }`,
   },
   {

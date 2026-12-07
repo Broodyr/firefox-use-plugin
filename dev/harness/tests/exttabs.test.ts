@@ -112,7 +112,8 @@ describe('tabs closed or opened behind the tools, and a Firefox that exits', () 
   it('an add-on page that moves itself (tabs.create, then closes): the new tab is an agent tab and calls follow it', async () => {
     await c.call('tabs_create', { url });
     await c.call('eval', { code: "browser.runtime.sendMessage('move'); return 1" });
-    // the new tab is there before the page closes itself
+    // the new tab is there before the page closes itself. Often it is still loading here: its title is the URL, its
+    // address about:blank; the screenshot's call must still take it as the current tab (it used to fall back to tab 3)
     const moved = async () => { const t = (await c.call('tabs_list', { include_user: true })).text; return t.includes('other.html') && !t.includes(url); };
     for (let i = 0; i < 40 && !(await moved()); i++) await sleep(150);
     const shot = await c.call('screenshot', { scale: 0.2 });

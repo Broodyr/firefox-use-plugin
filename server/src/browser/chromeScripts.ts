@@ -208,13 +208,21 @@ export const SYNC_TABS = `({ adopt, key = '', label, color }) => {
   ${TABS}
   const gb = window.gBrowser;
   const uri = (t) => t.linkedBrowser.currentURI;
+  // where the tab is going: a tab an add-on just opened (tabs.create) shows about:blank until its page commits, with
+  // the page's URL in userTypedValue; seen as blank, it was left out and the next call fell back to another tab
+  const dest = (t) => {
+    const u = uri(t), typed = t.linkedBrowser.userTypedValue;
+    if (u.spec === 'about:blank' && typed) { try { return Services.io.newURI(typed); } catch (e) { /* not a URL */ } }
+    return u;
+  };
   const adopted = [];
   if (adopt && window.__claudeAgent) {
     for (const t of [...gb.tabs]) {
       if (t.group || t.pinned) continue;
-      const ext = uri(t).schemeIs('moz-extension');
+      const d = dest(t);
+      const ext = d.schemeIs('moz-extension');
       if (!ext && !(gb.tabs.length === 1 && /^about:(blank|newtab|home)$/.test(uri(t).spec))) continue;
-      const same = ext && Object.keys(groupIds()).find((k) => group(k)?.tabs.some((x) => uri(x).schemeIs('moz-extension') && uri(x).host === uri(t).host));
+      const same = ext && Object.keys(groupIds()).find((k) => group(k)?.tabs.some((x) => dest(x).schemeIs('moz-extension') && dest(x).host === d.host));
       const owner = same === undefined || same === false ? key : same;
       const g = group(owner);
       if (g) g.addTabs([t]);
@@ -222,7 +230,7 @@ export const SYNC_TABS = `({ adopt, key = '', label, color }) => {
         groupIds()[owner] = gb.addTabGroup([t], { label, color, insertBefore: t }).id;
         if (owner === '') window.__claudeAgentGroup = groupIds()[owner];
       }
-      adopted.push({ id: idOf(t), bid: t.linkedBrowser.browserId, key: owner, url: uri(t).spec });
+      adopted.push({ id: idOf(t), bid: t.linkedBrowser.browserId, key: owner, url: d.spec });
     }
   }
   const live = [];
