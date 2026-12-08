@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { fail } from '../errors.js';
 import { DEFAULT_DIALOG_POLICY, localDevHost, type DialogPolicy } from '../browser/dialogs.js';
 import { DL_LIST } from '../browser/downloads.js';
+import { CTYPES } from '../browser/internals.js';
 import { currentClient } from '../browser/client.js';
 import { sleep } from '../browser/launcher.js';
 import type { Browser } from '../browser/session.js';
@@ -53,7 +54,7 @@ async function originFor(b: Browser, origin: string | undefined, tab?: number): 
 const CLIP_READ = `({ headless }) => {
   if (!headless) {
     if (Services.appinfo.OS !== "WINNT") return { ours: false, why: "the clipboard owner can only be checked on Windows" };
-    const { ctypes } = ChromeUtils.importESModule("resource://gre/modules/ctypes.sys.mjs");
+    ${CTYPES}
     const u = ctypes.open("user32.dll");
     try {
       const A = ctypes.winapi_abi;

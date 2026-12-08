@@ -1,6 +1,6 @@
 // Functions evaluated in the privileged (chrome) context of a browser.xhtml window over BiDi
 // (moz:scope "chrome"). Each is sent as source and called with one JSON argument.
-import { NAV } from './internals.js';
+import { CTYPES, NAV, URLBAR_OVERRIDE } from './internals.js';
 
 /** Shared prelude: map BiDi top-level context ids <-> <tab> elements via the remote agent's NavigableManager. */
 const TABS = `
@@ -36,7 +36,7 @@ export const WINDOW_HAS_CONTEXT = `(id) => { ${TABS} return !!tabOf(id) && tabOf
  */
 const GIVE_BACK_FN = `(w) => {
   if (Services.appinfo.OS !== 'WINNT') return null;
-  const { ctypes } = ChromeUtils.importESModule('resource://gre/modules/ctypes.sys.mjs');
+  ${CTYPES}
   const u = ctypes.open('user32.dll');
   let dwm = null;
   try {
@@ -209,9 +209,9 @@ export const SYNC_TABS = `({ adopt, key = '', label, color }) => {
   const gb = window.gBrowser;
   const uri = (t) => t.linkedBrowser.currentURI;
   // where the tab is going: a tab an add-on just opened (tabs.create) shows about:blank until its page commits, with
-  // the page's URL in userTypedValue; seen as blank, it was left out and the next call fell back to another tab
+  // the page's URL as the address bar's override value; seen as blank, it was left out and the next call fell back to another tab
   const dest = (t) => {
-    const u = uri(t), typed = t.linkedBrowser.userTypedValue;
+    const u = uri(t), typed = ${URLBAR_OVERRIDE('t.linkedBrowser')};
     if (u.spec === 'about:blank' && typed) { try { return Services.io.newURI(typed); } catch (e) { /* not a URL */ } }
     return u;
   };

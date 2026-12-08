@@ -15,7 +15,7 @@ import { MSGLOG_INSTALL } from './msglog.js';
  * support-window job fails when a new Firefox release means this should move up (dev/support-window.mjs). ESR isn't
  * supported.
  */
-export const MIN_FIREFOX = 159;
+export const MIN_FIREFOX = 160;
 
 /** For the launch notes and ff_status: a line when this Firefox is older than the support window, else null. */
 export function firefoxSupportNote(version: string | undefined): string | null {
@@ -23,6 +23,21 @@ export function firefoxSupportNote(version: string | undefined): string | null {
   if (!major || major >= MIN_FIREFOX) return null;
   return `Firefox ${version} is older than this plugin supports (${MIN_FIREFOX} or later): tools that rely on Firefox internals may fail or report less. Update Firefox (menu > Help > About Firefox).`;
 }
+
+/** Prelude: `ctypes` (js-ctypes, Windows calls), at moz-src:///toolkit/components/ctypes/ since Firefox 163. */
+export const CTYPES = `
+  const { ctypes } = (() => {
+    const urls = ["moz-src:///toolkit/components/ctypes/ctypes.sys.mjs"];
+    urls.push("resource://gre/modules/ctypes.sys.mjs"); // compat(firefox < 163): ctypes' old location
+    const errs = [];
+    for (const url of urls) { try { return ChromeUtils.importESModule(url); } catch (e) { errs.push(url + ": " + (e && e.message || e)); } }
+    throw new Error("ctypes.sys.mjs could not be loaded (" + errs.join("; ") + ")");
+  })();
+`;
+
+/** Expression: the address bar value Firefox keeps for browser `b`; a tab still loading its first page has that URL here. */
+export const URLBAR_OVERRIDE = (b: string) =>
+  `(${b}.urlbarOverrideValue ?? ${b}.userTypedValue ?? null)`; // compat(firefox < 163): userTypedValue, renamed urlbarOverrideValue
 
 /** Prelude: `Nav`, the remote agent's map between BiDi context ids and browsers. */
 export const NAV = `
@@ -75,7 +90,7 @@ export const PROBES: Probe[] = [
       if (typeof g.tabs?.find !== "function") bad.push("tabs");
       if (!g.selectedTab || g.getTabForBrowser(g.selectedTab.linkedBrowser) !== g.selectedTab) bad.push("selectedTab/getTabForBrowser");
       // a tab still loading its first page (an add-on's tabs.create) has that URL here; currentURI says about:blank
-      else if (!("userTypedValue" in g.selectedTab.linkedBrowser)) bad.push("browser.userTypedValue");
+      else if (!("urlbarOverrideValue" in g.selectedTab.linkedBrowser) && !("userTypedValue" in g.selectedTab.linkedBrowser)) bad.push("browser.urlbarOverrideValue"); // compat(firefox < 163): userTypedValue
       return !bad.length || "gBrowser changed: " + bad.join(", "); }`,
   },
   {
@@ -151,7 +166,7 @@ export const PROBES: Probe[] = [
     feature: 'foreground hand-back and clipboard owner (ctypes, native window handle)',
     code: `() => {
       if (Services.appinfo.OS !== "WINNT") return true;
-      const { ctypes } = ChromeUtils.importESModule("resource://gre/modules/ctypes.sys.mjs");
+      ${CTYPES}
       const u = ctypes.open("user32.dll");
       try { u.declare("GetForegroundWindow", ctypes.winapi_abi, ctypes.voidptr_t)(); } finally { u.close(); }
       ${WIN}
