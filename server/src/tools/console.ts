@@ -15,6 +15,20 @@ export const sourcesArg = z.array(z.enum(SOURCES)).optional()
 export const sinceArg = z.string().optional()
   .describe('Cursor from a previous result ("c123"), a time ("2026-10-03T10:00", "30s", "5m"), or omit for everything since console_clear');
 
+/**
+ * Firefox's devtools server batches resources per target before sending them (base-target-actor.js: flushed 10 ms
+ * after the last one, at most 100 ms after the first), so a console.log run by a tool call reaches the hub a little
+ * after that call has returned. Reads right after a write tool (click, eval, ...) wait until this long after it ended.
+ */
+const CONSOLE_SETTLE_MS = 150;
+let lastWriteEnd = 0;
+/** index.ts: a write tool call just ended. */
+export function noteWriteEnded() { lastWriteEnd = Date.now(); }
+async function settleConsole() {
+  const wait = lastWriteEnd + CONSOLE_SETTLE_MS - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+}
+
 /** Text matcher: "/re/flags" or case-insensitive substring. */
 export function matcher(p?: string): (s: string) => boolean {
   if (!p) return () => true;
@@ -116,6 +130,7 @@ export const consoleTools = [
     async handler(a, ctx) {
       const b = await ctx.browser();
       const d = await b.hub();
+      await settleConsole();
       const entries = await queryConsole(b, a, b.consoleFloor());
       const lines = renderEntries(entries, a.detail ?? 'summary', a.limit);
       return `${lines.length ? lines.join('\n') : 'no matching console entries'}\ncursor: c${d.cursor}${entries.length > lines.length ? ` (${entries.length} entries; showing the last ${lines.length} groups)` : ''}`;
@@ -140,6 +155,7 @@ export const consoleTools = [
     async handler(a, ctx) {
       const b = await ctx.browser();
       const d = await b.hub();
+      await settleConsole();
       const entries = await queryConsole(b, { since: a.since, tab: a.tab, sources: a.sources, level: 'error' }, b.consoleFloor());
       const groups = new Map<string, { e: LogEntry; n: number; first: number; last: number }>();
       for (const e of entries) {

@@ -19,7 +19,7 @@ import { tabTools } from './tools/tabs.js';
 import { pageTools } from './tools/page.js';
 import { inputTools } from './tools/input.js';
 import { privilegedTools } from './tools/privileged.js';
-import { consoleTools } from './tools/console.js';
+import { consoleTools, noteWriteEnded } from './tools/console.js';
 import { networkTools } from './tools/network.js';
 import { realmTools } from './tools/realms.js';
 import { waitTools } from './tools/waits.js';
@@ -294,7 +294,9 @@ async function runTool(name: string, rawArgs: Record<string, unknown>): Promise<
     if (!browser && !NO_PAUSE_RACE.has(name) && savedBreakpoints()) await getBrowser().catch(() => {});
     const dbg = debuggerIfRunning(browser);
     const work = dbg && !DEBUGGER_TOOLS.has(name) && !NO_PAUSE_RACE.has(name) ? raceWithPause(name, def.handler(args, ctx), dbg) : def.handler(args, ctx);
-    const out = NO_DIALOG_RACE.has(name) ? await work : await raceWithOpenDialog(work, name);
+    // console output of this call may still be in flight from the devtools server (console.ts settleConsole)
+    const settled = def.write ? work.finally(noteWriteEnded) : work;
+    const out = NO_DIALOG_RACE.has(name) ? await settled : await raceWithOpenDialog(settled, name);
     const o: ToolOutput = typeof out === 'string' ? { text: out } : out;
     if (o.target) target = { ...target, ...o.target };
     let text = maskText(o.text, allow) + await dialogsSince(promptsBefore);
