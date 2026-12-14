@@ -225,12 +225,14 @@ export const SYNC_TABS = `({ adopt, key = '', label, color }) => {
       const same = ext && Object.keys(groupIds()).find((k) => group(k)?.tabs.some((x) => dest(x).schemeIs('moz-extension') && dest(x).host === d.host));
       const owner = same === undefined || same === false ? key : same;
       const g = group(owner);
+      // the add-on's pages already in that group: the page may be moving here (opened first, the old one closed after)
+      const siblings = ext ? (g?.tabs ?? []).filter((x) => dest(x).schemeIs('moz-extension') && dest(x).host === d.host).map(idOf).filter(Boolean) : [];
       if (g) g.addTabs([t]);
       else {
         groupIds()[owner] = gb.addTabGroup([t], { label, color, insertBefore: t }).id;
         if (owner === '') window.__claudeAgentGroup = groupIds()[owner];
       }
-      adopted.push({ id: idOf(t), bid: t.linkedBrowser.browserId, key: owner, url: d.spec });
+      adopted.push({ id: idOf(t), bid: t.linkedBrowser.browserId, key: owner, url: d.spec, siblings });
     }
   }
   const live = [];

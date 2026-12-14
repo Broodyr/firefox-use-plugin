@@ -47,6 +47,9 @@ export class Browser {
   lostFirefox: RunState | null = null;
   /** handles of tabs that closed without a tool asking (their page, or an add-on reload) */
   private closedTabs = new Set<number>();
+  /** an add-on's page moving: the new tab, adopted while the client's current tab (another page of that add-on) was
+   * still open, keyed by that tab's handle. When it closes, calls follow the new tab. */
+  private movedTo = new Map<number, { tab: number; key: string }>();
   /** the last failed navigate per context, for ff_handoff */
   readonly navFailed = new Map<string, { url: string; message: string }>();
   versions: any = null;
@@ -528,7 +531,7 @@ export class Browser {
    */
   async syncTabs(): Promise<void> {
     if (!this.chromeCtx || this.dead) return;
-    const r = await this.callChrome<{ live: string[]; adopted: { id: string; bid: number; key: string; url: string }[] }>(CS.SYNC_TABS, { adopt: this.handoffs.size === 0, key: currentClient(), label: this.groupLabel, color: this.groupColor }).catch(() => null);
+    const r = await this.callChrome<{ live: string[]; adopted: { id: string; bid: number; key: string; url: string; siblings: string[] }[] }>(CS.SYNC_TABS, { adopt: this.handoffs.size === 0, key: currentClient(), label: this.groupLabel, color: this.groupColor }).catch(() => null);
     if (!r) return;
     const live = new Set(r.live);
     const closed: number[] = [];
@@ -540,6 +543,19 @@ export class Browser {
       this.closedTabs.add(Number(k));
     }
     if (closed.length) this.attachNotes.push(`${closed.map((n) => `tab ${n}`).join(', ')} closed without a tool asking: by the page, or by an add-on reload (Firefox closes an add-on's open pages when it unloads). navigate reopens a page`);
+    // an add-on that moves its page opens the new tab first and closes the old one after: a sync in between adopted
+    // the new tab while the old one was still current
+    for (const n of closed) {
+      const m = this.movedTo.get(n);
+      this.movedTo.delete(n);
+      if (!m || !this.state.tabs?.[String(m.tab)]) continue;
+      await runAsClient(m.key, async () => {
+        if (this.cur !== n) return;
+        this.cur = m.tab;
+        this.attachNotes.push(`tab ${m.tab} is now the current one: the add-on moved its page there from tab ${n}`);
+      });
+    }
+    for (const [n, m] of this.movedTo) if (!this.state.tabs?.[String(m.tab)]) this.movedTo.delete(n);
     for (const t of r.adopted) {
       await runAsClient(t.key, async () => {
         const tab = this.handleFor(t.id, t.bid);
@@ -548,6 +564,7 @@ export class Browser {
         const cur = this.cur;
         const moved = cur == null || !this.state.tabs?.[String(cur)];
         if (moved) this.cur = tab;
+        else if (cur != null && t.siblings.includes(this.state.tabs![String(cur)])) this.movedTo.set(cur, { tab, key: t.key });
         this.attachNotes.push(`tab ${tab} (${t.url}) was opened in Claude's window by an add-on or in place of its last tab; it is now an agent tab${moved ? ' and the current one' : ''}`);
       });
     }

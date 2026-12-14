@@ -12,6 +12,7 @@ const ID = 'exttabs@firefox-use';
 const MANIFEST = { manifest_version: 3, name: 'exttabs', version: '1.0', browser_specific_settings: { gecko: { id: ID } }, background: { scripts: ['bg.js'] }, permissions: ['tabs'] };
 const BG = `browser.runtime.onMessage.addListener(async (m, s) => {
   if (m === 'move') { await browser.tabs.create({ url: browser.runtime.getURL('other.html'), active: false }); await browser.tabs.remove(s.tab.id); }
+  if (m === 'move-slow') { await browser.tabs.create({ url: browser.runtime.getURL('other.html'), active: false }); await new Promise((r) => setTimeout(r, 1500)); await browser.tabs.remove(s.tab.id); }
 });
 `;
 // a script: only a page with an extension context closes with its add-on
@@ -122,6 +123,25 @@ describe('tabs closed or opened behind the tools, and a Firefox that exits', () 
     assert.doesNotMatch(r.text, /USER TAB/, r.text);
     assert.match(r.text, /^\* tab \d+: "page" moz-extension:.*other\.html/m, r.text);
     assert.ok(r.text.includes(other), r.text);
+    assert.ok(!(await c.call('tabs_close', { tab: handles(/^\* tab \d+/m.exec(r.text)![0])[0] })).isError);
+  });
+
+  it('a page that moves with a pause between the new tab and the close: calls still follow it', async () => {
+    // the race above made certain: a call in between adopts the new tab while the old page is still the current one
+    await c.call('tabs_create', { url });
+    await c.call('eval', { code: "browser.runtime.sendMessage('move-slow'); return 1" });
+    const list = async () => (await c.call('tabs_list', { include_user: true })).text;
+    let t = await list();
+    for (let i = 0; i < 40 && !t.includes('other.html'); i++) { await sleep(50); t = await list(); }
+    assert.ok(t.includes('other.html') && t.includes(url), `adopted while the old page is open: ${t}`);
+    assert.match(t, /^\* tab \d+: "page" moz-extension:.*page\.html/m, t);
+    for (let i = 0; i < 60 && t.includes(url); i++) { await sleep(100); t = await list(); }
+    assert.ok(!t.includes(url), t);
+    const shot = await c.call('screenshot', { scale: 0.2 });
+    assert.ok(!shot.isError, shot.text);
+    const r = await c.call('tabs_list', { include_user: true });
+    assert.doesNotMatch(r.text, /USER TAB/, r.text);
+    assert.match(r.text, /^\* tab \d+: "page" moz-extension:.*other\.html/m, r.text);
     assert.ok(!(await c.call('tabs_close', { tab: handles(/^\* tab \d+/m.exec(r.text)![0])[0] })).isError);
   });
 
