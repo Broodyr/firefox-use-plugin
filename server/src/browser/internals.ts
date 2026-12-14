@@ -15,7 +15,7 @@ import { MSGLOG_INSTALL } from './msglog.js';
  * support-window job fails when a new Firefox release means this should move up (dev/support-window.mjs). ESR isn't
  * supported.
  */
-export const MIN_FIREFOX = 160;
+export const MIN_FIREFOX = 161;
 
 /** For the launch notes and ff_status: a line when this Firefox is older than the support window, else null. */
 export function firefoxSupportNote(version: string | undefined): string | null {
