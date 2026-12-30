@@ -99,8 +99,14 @@ export interface EvalResult { type: string; xray: boolean; value: unknown; realm
 
 function parseSer(s: unknown, realm: string): EvalResult {
   if (typeof s !== 'string') return { type: typeof s, xray: false, value: s, realm };
-  try { const j = JSON.parse(s); return { ...j, realm }; } catch { return { type: 'string', xray: false, value: s, realm }; }
+  let j: any;
+  try { j = JSON.parse(s); } catch { return { type: 'string', xray: false, value: s, realm }; }
+  if (typeof j?.thrown === 'string') throw new ThrownByCode('EVAL_EXCEPTION', `${j.thrown} (in ${realm})`, undefined, j.stack ? { stack: j.stack.trim().split('\n').slice(0, 5).join(' <- ') } : undefined);
+  return { ...j, realm };
 }
+
+/** The evaluated code itself threw (rdpEvalSource's {thrown}): it compiled and ran, so never run it again. */
+class ThrownByCode extends ToolError {}
 
 /** Evaluate code (an expression, or a function body with `return`) in a realm. */
 export async function evalIn(b: Browser, spec: RealmSpec, code: string, o: EvalOpts = {}): Promise<EvalResult> {
@@ -109,7 +115,7 @@ export async function evalIn(b: Browser, spec: RealmSpec, code: string, o: EvalO
     return await evalOnce(b, spec, code, true, o);
   } catch (e: any) {
     // not a single expression (e.g. "a(); b"): evaluate as a script and take its completion value, like a console
-    if (e instanceof ToolError && (e.code === 'EVAL_EXCEPTION' || e.code === 'PRIVILEGED_EXCEPTION') && /SyntaxError/.test(e.message)) return evalScript(b, spec, code, o);
+    if (e instanceof ToolError && !(e instanceof ThrownByCode) && (e.code === 'EVAL_EXCEPTION' || e.code === 'PRIVILEGED_EXCEPTION') && /SyntaxError/.test(e.message)) return evalScript(b, spec, code, o);
     throw e;
   }
 }
@@ -144,12 +150,13 @@ async function evalScript(b: Browser, spec: RealmSpec, code: string, o: EvalOpts
     const r = await evalUserscript(b, spec.script, `(${SERIALIZER})(eval(${JSON.stringify(code)}), ${depth}, ${waive})`, o);
     if (r) return r;
   }
-  // RDP realms: the console evaluates scripts natively; $_ is its last result
+  // RDP realms: the console evaluates scripts natively; $_ is its last result (a promise is awaited in the second
+  // step, which reports a rejection's reason)
   const { target, label } = await rdpTarget(b, spec, o);
   const d = await b.dt();
-  const r1 = await d.evaluate(target.consoleActor!, code, o.timeoutMs);
+  const r1 = await d.evaluate(target.consoleActor!, code, o.timeoutMs, { mapped: { await: false } });
   if (r1.exception !== undefined) throwEval(r1.exception, r1.stack, label);
-  const r2 = await d.evaluate(target.consoleActor!, `(async () => (${SERIALIZER})(${o.awaitPromise === false ? '$_' : 'await $_'}, ${depth}, ${waive}))()`, o.timeoutMs);
+  const r2 = await d.evaluate(target.consoleActor!, rdpEvalSource('$_', true, depth, waive, o.awaitPromise ?? true), o.timeoutMs);
   if (r2.exception !== undefined) throwEval(r2.exception, r2.stack, label);
   return parseSer(await d.longString(r2.result), label);
 }

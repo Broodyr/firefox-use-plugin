@@ -1,5 +1,5 @@
-// uBlock Origin adapter. Everything goes through uBO's own messaging: a port opened from a helper
-// frame inside uBO's background document. The frame has uBO's origin, so uBO treats the port as one of its own
+// uBlock Origin adapter. Everything goes through uBO's own messaging, sent from a helper
+// frame inside uBO's background document. The frame has uBO's origin, so uBO treats it as one of its own
 // privileged pages (dashboard, logger) — no visible tab, and uBO's in-memory state stays consistent.
 import { ToolError, fail } from '../errors.js';
 import { extCall, resolveExtension, type ExtRef } from '../browser/realms.js';
@@ -16,23 +16,28 @@ export async function uboRef(b: Browser): Promise<ExtRef> {
   return ext;
 }
 
-const PORT = `
+// send(channel, msg, ms): uBO 1.78+ answers runtime.sendMessage({ channel, msg }); older ones only listen for ports
+// ({ channel, msgId, msg } -> { msgId, msg }).
+const SEND = `
   const w = await __cfFrame();
   let s = w.__cfUbo;
   if (!s) {
-    s = w.__cfUbo = { pending: new Map(), seq: 1, port: null };
+    s = w.__cfUbo = { pending: new Map(), seq: 1, port: null, usesPort: typeof vAPI === 'object' && typeof vAPI.messaging?.onPortConnect === 'function' };
     s.connect = () => {
       s.port = w.browser.runtime.connect({ name: 'firefox-use-' + Math.random().toString(36).slice(2) });
       s.port.onMessage.addListener((m) => { const r = s.pending.get(m.msgId); if (r) { s.pending.delete(m.msgId); r.res(m.msg); } });
       s.port.onDisconnect.addListener(() => { s.port = null; for (const r of s.pending.values()) r.rej(new Error('uBO closed the port')); s.pending.clear(); });
     };
   }
-  if (!s.port) s.connect();
   const send = (channel, msg, ms) => new Promise((res, rej) => {
     const id = s.seq++;
     const timer = setTimeout(() => { s.pending.delete(id); rej(new Error('uBO did not answer ' + channel + '/' + msg.what + ' within ' + ms + ' ms')); }, ms);
-    s.pending.set(id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } });
-    s.port.postMessage({ channel, msgId: id, msg });
+    const r = { res: (v) => { clearTimeout(timer); res(v ?? null); }, rej: (e) => { clearTimeout(timer); rej(e); } };
+    if (s.usesPort) {
+      if (!s.port) s.connect();
+      s.pending.set(id, r);
+      s.port.postMessage({ channel, msgId: id, msg });
+    } else w.browser.runtime.sendMessage({ channel, msg }).then(r.res, r.rej);
   });
   // uBO answers messages while it is still starting (long after an update: it recompiles every list), with state
   // it hasn't loaded yet (My filters reads as disabled) and filters that don't apply. Wait once per uBO instance
@@ -50,7 +55,7 @@ const PORT = `
 export async function uboSend<T = any>(b: Browser, channel: string, msg: Record<string, unknown>, timeoutMs = 30000): Promise<T> {
   const ext = await uboRef(b);
   try {
-    return await extCall<T>(b, ext, `${PORT}\nreturn await send(${JSON.stringify(channel)}, ${JSON.stringify(msg)}, ${timeoutMs});`, timeoutMs + 5000);
+    return await extCall<T>(b, ext, `${SEND}\nreturn await send(${JSON.stringify(channel)}, ${JSON.stringify(msg)}, ${timeoutMs});`, timeoutMs + 5000);
   } catch (e: any) {
     if (e instanceof ToolError && e.code === 'EVAL_EXCEPTION') {
       throw new ToolError('UBO_ERROR', e.message.replace(/ \(in extension:.*\)$/, ''), /still starting/.test(e.message)
@@ -64,7 +69,7 @@ export async function uboSend<T = any>(b: Browser, channel: string, msg: Record<
 /** Several requests in one round trip, in order. */
 export async function uboBatch(b: Browser, reqs: { channel: string; msg: Record<string, unknown> }[], timeoutMs = 60000): Promise<any[]> {
   const ext = await uboRef(b);
-  return extCall<any[]>(b, ext, `${PORT}\nconst out = [];\nfor (const r of ${JSON.stringify(reqs)}) out.push(await send(r.channel, r.msg, ${timeoutMs}));\nreturn out;`, timeoutMs + 5000);
+  return extCall<any[]>(b, ext, `${SEND}\nconst out = [];\nfor (const r of ${JSON.stringify(reqs)}) out.push(await send(r.channel, r.msg, ${timeoutMs}));\nreturn out;`, timeoutMs + 5000);
 }
 
 // ------------------------------------------------------------ filters: lint with uBO's own parser
@@ -353,7 +358,7 @@ const US_SKIP = ['importedLists', 'externalLists', 'userFiltersTrusted', 'noCosm
 
 export async function uboCapture(b: Browser): Promise<UboUserData> {
   const ext = await uboRef(b);
-  const r = await extCall<any>(b, ext, `${PORT}
+  const r = await extCall<any>(b, ext, `${SEND}
     const us = await send('default', { what: 'userSettings' }, 30000);
     const hs = await send('dashboard', { what: 'readHiddenSettings' }, 30000);
     const lists = await send('dashboard', { what: 'getLists' }, 30000);

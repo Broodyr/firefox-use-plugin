@@ -84,15 +84,26 @@ export function hasReturn(code: string): boolean {
   try { new AsyncFunction(code); return true; } catch { return false; }
 }
 
-/** Source for RDP evaluateJSAsync (mapped.await): runs the code, serialises the result to a JSON string. */
+/**
+ * Source for RDP evaluateJSAsync (mapped.await): runs the code, serialises the result to a JSON string. The console
+ * reports a rejected promise without its reason, so the awaiting form catches what the code throws and returns
+ * {thrown, stack} instead of a value.
+ */
 export function rdpEvalSource(code: string, asExpression: boolean, depth: number, waive: boolean, awaitPromise = true): string {
   const a = awaitPromise ? 'async ' : '', w = awaitPromise ? 'await ' : '';
-  return `(${a}() => {
-  const __cfSer = ${SERIALIZER};
-  const __cfV = ${w}(${a}() => {
+  const run = `const __cfV = ${w}(${a}() => {
 ${asBody(code, asExpression)}
   })();
-  return __cfSer(__cfV, ${depth}, ${waive});
+  return __cfSer(__cfV, ${depth}, ${waive});`;
+  return `(${a}() => {
+  const __cfSer = ${SERIALIZER};
+  ${awaitPromise ? `try {
+  ${run}
+  } catch (e) {
+    let thrown = 'exception', stack;
+    try { thrown = String(e); stack = e && typeof e.stack === 'string' ? e.stack : undefined; } catch { /* an object that can't be read */ }
+    return JSON.stringify({ thrown, stack });
+  }` : run}
 })()`;
 }
 

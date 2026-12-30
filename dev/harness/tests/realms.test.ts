@@ -64,6 +64,17 @@ describe('realms', () => {
     assert.match(r.text, /\[extension:firefox-use test extension background\] \(string\) "background-realm"/);
     r = await c.call('eval', { code: 'typeof vAPI', realm: { kind: 'extension', extension: 'ubo' } });
     assert.match(r.text, /"object"/);
+    // what the code throws is an error with its message, also after an await, and the code runs only once
+    const bg = { kind: 'extension', extension: 'test-ext' };
+    for (const code of ['throw new Error("rejected-1"); return 1', 'await null; throw new Error("rejected-1"); return 1', 'Promise.reject(new Error("rejected-1"))', 'var zz = 1; Promise.reject(new Error("rejected-1"))']) {
+      r = await c.call('eval', { code, realm: bg });
+      assert.ok(r.isError, `${code}: ${r.text}`);
+      assert.match(r.text, /EVAL_EXCEPTION[\s\S]*Error: rejected-1 \(in extension:/, code);
+    }
+    r = await c.call('eval', { code: '(self.ranTimes = (self.ranTimes || 0) + 1, Promise.resolve().then(() => JSON.parse("{")))', realm: bg });
+    assert.match(r.text, /EVAL_EXCEPTION[\s\S]*SyntaxError/);
+    r = await c.call('eval', { code: 'self.ranTimes', realm: bg });
+    assert.match(r.text, /\(number\) 1/);
     r = await c.call('eval', { code: 'Services.appinfo.name', realm: { kind: 'privileged' } });
     assert.match(r.text, /\[privileged\] \(string\) "Firefox"/);
     r = await c.call('eval', { code: 'Services.logins.findLogins("x", "", "")', realm: { kind: 'privileged' } });

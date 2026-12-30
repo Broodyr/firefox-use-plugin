@@ -408,8 +408,8 @@ export class Devtools implements Hub {
    * Evaluate in a target's console (content script sandbox, extension page, worker), with top-level await.
    * The code must evaluate to a string (callers wrap it with a serializer).
    */
-  async evaluate(consoleActor: string, text: string, timeoutMs = 30000): Promise<{ result?: any; exception?: string; stack?: string }> {
-    return rdpEvaluate(this.rdp, consoleActor, text, timeoutMs);
+  async evaluate(consoleActor: string, text: string, timeoutMs = 30000, extra: Record<string, unknown> = {}): Promise<{ result?: any; exception?: string; stack?: string }> {
+    return rdpEvaluate(this.rdp, consoleActor, text, timeoutMs, extra);
   }
 }
 
@@ -436,6 +436,8 @@ export async function rdpEvaluate(rdp: Rdp, consoleActor: string, text: string, 
     const msg = typeof p.exceptionMessage === 'string' ? p.exceptionMessage : gripText(p.exceptionMessage ?? p.exception);
     return { exception: msg, stack: p.exceptionStack ? stackText(p.exceptionStack) : undefined };
   }
+  // Firefox reports a rejection without its reason (rdpEvalSource catches it in the code; other callers get this)
+  if (p.topLevelAwaitRejected) return { exception: 'the code threw or its promise was rejected (the console has the error)' };
   return { result: p.result };
 }
 
